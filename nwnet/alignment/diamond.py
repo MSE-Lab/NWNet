@@ -1,0 +1,58 @@
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+
+from nwnet.alignment.base import BackendUnavailableError, SearchBackend, run_command
+from nwnet.core.io_utils import ensure_dir
+
+
+class DiamondBackend(SearchBackend):
+    name = "diamond"
+
+    def check_available(self) -> None:
+        if shutil.which("diamond") is None:
+            raise BackendUnavailableError("DIAMOND executable not found in PATH.")
+
+    def search(self, query_fasta: Path, subject_fasta: Path, work_dir: Path, threads: int, evalue: float) -> Path:
+        ensure_dir(work_dir)
+        db_prefix = work_dir / "subject.dmnd"
+        raw_hits = work_dir / "raw_hits.tsv"
+        self.make_database(subject_fasta, db_prefix)
+        return self.search_database(query_fasta, db_prefix, raw_hits, threads, evalue)
+
+    def make_database(self, subject_fasta: Path, db_prefix: Path) -> None:
+        ensure_dir(db_prefix.parent)
+        if db_prefix.with_suffix(".dmnd").exists():
+            return
+        run_command(["diamond", "makedb", "--in", str(subject_fasta), "--db", str(db_prefix)])
+
+    def search_database(self, query_fasta: Path, db_prefix: Path, raw_hits: Path, threads: int, evalue: float) -> Path:
+        ensure_dir(raw_hits.parent)
+        run_command(
+            [
+                "diamond",
+                "blastp",
+                "--query",
+                str(query_fasta),
+                "--db",
+                str(db_prefix),
+                "--threads",
+                str(threads),
+                "--evalue",
+                str(evalue),
+                "--out",
+                str(raw_hits),
+                "--outfmt",
+                "6",
+                "qseqid",
+                "sseqid",
+                "pident",
+                "length",
+                "qlen",
+                "slen",
+                "evalue",
+                "bitscore",
+            ]
+        )
+        return raw_hits

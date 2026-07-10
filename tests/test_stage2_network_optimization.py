@@ -1,0 +1,146 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from nwnet.network_optimization.base_filters import apply_base_filter, deduplicate_undirected_edges
+from nwnet.network_optimization.graph_io import EdgeRecord, ProteinInfo
+from nwnet.network_optimization.graph_utils import jaccard_update
+from nwnet.parameters import NetworkOptimizationParameters
+from nwnet.network_optimization.pipeline import run_pipeline
+from nwnet.network_optimization.meta_graph import MetaComponentInfo, direct_cc_pair_jobs
+from nwnet.network_optimization.representatives import component_infos, select_representatives
+from nwnet.network_optimization.graph_utils import connected_components
+
+
+class Stage2Tests(unittest.TestCase):
+    def test_deduplicate_keeps_max_weight_undirected_edge(self) -> None:
+        edges = [
+            EdgeRecord(2, 1, 0.3, identity=30),
+            EdgeRecord(1, 2, 0.5, identity=50),
+            EdgeRecord(1, 1, 0.9, identity=90),
+        ]
+        deduplicated = deduplicate_undirected_edges(edges)
+        self.assertEqual(len(deduplicated), 1)
+        self.assertEqual(deduplicated[0].source, 1)
+        self.assertEqual(deduplicated[0].target, 2)
+        self.assertEqual(deduplicated[0].weight, 0.5)
+
+    def test_rbh_retains_tied_bidirectional_best_hits(self) -> None:
+        proteins = _proteins([0, 0, 1, 1])
+        edges = [
+            EdgeRecord(0, 2, 0.9),
+            EdgeRecord(0, 3, 0.9),
+            EdgeRecord(1, 2, 0.2),
+            EdgeRecord(1, 3, 0.8),
+        ]
+        rbh = apply_base_filter(edges, proteins, "rbh", min_weight=0.2)
+        self.assertEqual({edge.key() for edge in rbh}, {(0, 2), (0, 3)})
+
+    def test_global_best_hit_uses_minimum_rbh_weight_as_threshold(self) -> None:
+        proteins = _proteins([0, 0, 1, 1, 1])
+        edges = [
+            EdgeRecord(0, 2, 0.9),
+            EdgeRecord(1, 3, 0.6),
+            EdgeRecord(0, 4, 0.7),
+            EdgeRecord(1, 2, 0.1),
+        ]
+        filtered = apply_base_filter(edges, proteins, "global-best-hit", min_weight=0.2)
+        self.assertEqual({edge.key() for edge in filtered}, {(0, 2), (1, 3), (0, 4)})
+
+    def test_representatives_are_selected_by_weighted_degree_layers(self) -> None:
+        edges = [
+            EdgeRecord(0, 1, 1.0),
+            EdgeRecord(0, 2, 1.0),
+            EdgeRecord(3, 4, 0.2),
+            EdgeRecord(4, 5, 0.2),
+        ]
+        components = component_infos(connected_components(edges), edges)
+        reps = select_representatives(components, edges, min_cc_size=1, min_representatives=1, max_representatives=2)
+        selected = {(rep.cc_id, rep.protein_index) for rep in reps}
+        self.assertIn((0, 0), selected)
+        self.assertEqual(len(reps), 4)
+
+    def test_jaccard_updates_weight_without_normalization(self) -> None:
+        updated = jaccard_update(
+            [
+                EdgeRecord(0, 1, 1.0),
+                EdgeRecord(0, 2, 1.0),
+                EdgeRecord(1, 2, 1.0),
+            ]
+        )
+        weights = {edge.key(): edge.weight for edge in updated}
+        self.assertAlmostEqual(weights[(0, 1)], 1.3333333333333333)
+
+    def test_direct_cc_pair_jobs_use_only_representative_supported_pairs(self) -> None:
+        meta_info = [
+            MetaComponentInfo(
+                meta_component_id=0,
+                cc_ids={0, 1, 2, 3},
+                protein_count=40,
+                representative_edge_count=2,
+                skipped=False,
+                skip_reason="none",
+            )
+        ]
+        bridge_edges = [EdgeRecord(0, 1, 0.9), EdgeRecord(1, 2, 0.8)]
+        protein_to_cc = {0: 0, 1: 1, 2: 2, 3: 3}
+
+        jobs = direct_cc_pair_jobs(meta_info, bridge_edges, protein_to_cc)
+
+        self.assertEqual(jobs, [(0, 0, 1), (0, 1, 2)])
+
+    def test_pipeline_writes_optimized_network_without_alignment_when_no_representatives(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            proteins_tsv = root / "proteins.tsv"
+            initial_network = root / "initial.tsv"
+            sequence_fasta = root / "protein_sequences.faa"
+            output_dir = root / "network_optimization"
+            proteins_tsv.write_text(
+                "protein_index\tprotein_id\tgenome_index\tgenome_id\tlocal_protein_id\n"
+                "0\tG1|a\t0\tG1\ta\n"
+                "1\tG2|b\t1\tG2\tb\n"
+                "2\tG1|c\t0\tG1\tc\n"
+                "3\tG2|d\t1\tG2\td\n",
+                encoding="utf-8",
+            )
+            initial_network.write_text(
+                "source_protein_index\ttarget_protein_index\tweight\tidentity\tcoverage\tevalue\tbitscore\n"
+                "0\t1\t0.5\t50\t1.0\t1e-20\t100\n"
+                "2\t3\t0.4\t40\t1.0\t1e-10\t80\n",
+                encoding="utf-8",
+            )
+            sequence_fasta.write_text(
+                ">0|G1|a\nMMMM\n>1|G2|b\nMMMM\n>2|G1|c\nAAAA\n>3|G2|d\nAAAA\n",
+                encoding="utf-8",
+            )
+
+            summary = run_pipeline(
+                NetworkOptimizationParameters(
+                    input_network=initial_network,
+                    proteins_tsv=proteins_tsv,
+                    sequence_fasta=sequence_fasta,
+                    output_dir=output_dir,
+                    network_method="cutoff",
+                    min_cc_size_for_representatives=5,
+                )
+            )
+
+            self.assertEqual(summary["optimized_edge_count"], 2)
+            optimized = output_dir / "optimized_network.tsv"
+            self.assertTrue(optimized.exists())
+            self.assertIn("final_weight", optimized.read_text(encoding="utf-8"))
+            self.assertTrue((output_dir / "metrics" / "network_optimization_metrics.json").exists())
+
+
+def _proteins(genomes: list[int]) -> dict[int, ProteinInfo]:
+    return {
+        index: ProteinInfo(index, f"G{genome}|p{index}", genome, f"G{genome}", f"p{index}")
+        for index, genome in enumerate(genomes)
+    }
+
+
+if __name__ == "__main__":
+    unittest.main()

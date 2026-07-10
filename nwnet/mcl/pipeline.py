@@ -1,0 +1,239 @@
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+
+from nwnet.core.io_utils import ensure_dir, write_json, write_tsv
+from nwnet.core.progress import log, progress_bar, stage
+from nwnet.parameters import MclParameters
+
+from .adaptive import CcMclDecision, decide_cc_action
+from .graph_io import MclEdge, nodes_from_edges, read_clusters, read_optimized_network, write_clusters
+from .jobs import is_job_complete, write_done_status, write_failed_status
+from .louvain import connected_components, require_igraph, subgraph_edges
+from .mcl_runner import check_mcl_available, run_mcl
+
+
+def run_pipeline(parameters: MclParameters) -> dict[str, object]:
+    stage("Stage 3: MCL clustering")
+    log(f"Reading optimized network: {parameters.input_network}")
+    edges = read_optimized_network(parameters.input_network)
+    log(f"MCL input edges: {len(edges)}")
+    log(f"MCL mode: {parameters.mcl_mode}")
+    if parameters.mcl_mode == "global":
+        return run_global_pipeline(parameters, edges)
+    if parameters.mcl_mode == "adaptive":
+        return run_adaptive_pipeline(parameters, edges)
+    raise ValueError(f"Unsupported mcl_mode: {parameters.mcl_mode}")
+
+
+def run_global_pipeline(parameters: MclParameters, edges: list[MclEdge]) -> dict[str, object]:
+    log(f"Checking MCL executable: {parameters.mcl_executable}")
+    check_mcl_available(parameters.mcl_executable)
+    output_dir = parameters.output_dir / "global"
+    ensure_dir(parameters.output_dir / "metrics")
+    ensure_dir(output_dir)
+    clusters = run_mcl(edges, output_dir, parameters.mcl_executable, parameters.inflation)
+    log(f"Global MCL inflation: {parameters.inflation}")
+    log(f"Global MCL clusters: {len(clusters)}")
+    write_clusters(output_dir / "clusters.tsv", clusters)
+    log(f"Wrote MCL clusters: {output_dir / 'clusters.tsv'}")
+    write_json(
+        output_dir / "mcl_params.json",
+        {
+            "mcl_mode": "global",
+            "inflation": parameters.inflation,
+            "mcl_executable": parameters.mcl_executable,
+        },
+    )
+    write_metrics(parameters, edges, clusters, [], mode="global")
+    return {
+        "mcl_mode": "global",
+        "input_node_count": len(nodes_from_edges(edges)),
+        "input_edge_count": len(edges),
+        "cluster_count": len(clusters),
+    }
+
+
+def run_adaptive_pipeline(parameters: MclParameters, edges: list[MclEdge]) -> dict[str, object]:
+    output_dir = parameters.output_dir / "adaptive"
+    metrics_dir = parameters.output_dir / "metrics"
+    jobs_dir = parameters.output_dir / "adaptive_jobs"
+    ensure_dir(output_dir)
+    ensure_dir(metrics_dir)
+    ensure_dir(jobs_dir)
+
+    components = connected_components(edges)
+    log(f"Adaptive MCL connected components: {len(components)}")
+    log(f"Small CC threshold: {parameters.min_cc_size_for_adaptive_mcl}")
+    large_cc_count = sum(1 for component in components if len(component) >= parameters.min_cc_size_for_adaptive_mcl)
+    if large_cc_count:
+        log(f"Large CCs requiring Louvain analysis: {large_cc_count}")
+        require_igraph()
+    decisions: list[CcMclDecision] = []
+    clusters: list[list[int]] = []
+    runnable: list[tuple[CcMclDecision, list[MclEdge]]] = []
+    for cc_id, component in enumerate(components):
+        cc_edges = subgraph_edges(edges, component)
+        decision = decide_cc_action(
+            cc_id,
+            component,
+            cc_edges,
+            parameters.min_cc_size_for_adaptive_mcl,
+            parameters.modularity_threshold,
+            parameters.inflation,
+            parameters.inflation_min,
+            parameters.inflation_max,
+        )
+        decisions.append(decision)
+        if decision.mcl_action == "skip_small_cc":
+            clusters.append(sorted(component))
+        else:
+            runnable.append((decision, cc_edges))
+        progress_bar("Adaptive CC analysis", cc_id + 1, len(components))
+
+    log(f"Adaptive CC decisions: skip_small={sum(1 for decision in decisions if decision.mcl_action == 'skip_small_cc')}, default_inflation={sum(1 for decision in decisions if decision.mcl_action == 'default_inflation')}, adaptive_inflation={sum(1 for decision in decisions if decision.mcl_action == 'adaptive_inflation')}")
+
+    if runnable:
+        log(f"Adaptive MCL jobs requiring external MCL: {len(runnable)}")
+        check_mcl_available(parameters.mcl_executable)
+        pending = [
+            (decision, cc_edges)
+            for decision, cc_edges in runnable
+            if parameters.force or not is_job_complete(job_dir(jobs_dir, decision.cc_id))
+        ]
+        log(f"Adaptive MCL pending jobs: {len(pending)}/{len(runnable)}")
+        max_workers = min(parameters.cpus, len(pending)) if pending else 0
+        if max_workers:
+            log(f"Running adaptive MCL jobs: pending={len(pending)}, parallel_jobs={max_workers}")
+            with ThreadPoolExecutor(max_workers=max_workers) as executor:
+                futures = [
+                    executor.submit(run_one_adaptive_job, parameters, decision, cc_edges, jobs_dir)
+                    for decision, cc_edges in pending
+                ]
+                completed = 0
+                total = len(futures)
+                for future in as_completed(futures):
+                    future.result()
+                    completed += 1
+                    progress_bar("Adaptive MCL", completed, total)
+        else:
+            log("No pending adaptive MCL jobs; completed jobs are reused")
+
+        for decision, _cc_edges in runnable:
+            path = job_dir(jobs_dir, decision.cc_id)
+            if is_job_complete(path):
+                clusters.extend(read_clusters(path / "clusters.tsv"))
+
+    clusters = sort_clusters(clusters)
+    log(f"Adaptive MCL output clusters: {len(clusters)}")
+    write_clusters(output_dir / "clusters.tsv", clusters)
+    log(f"Wrote MCL clusters: {output_dir / 'clusters.tsv'}")
+    write_json(
+        output_dir / "mcl_params.json",
+        {
+            "mcl_mode": "adaptive",
+            "min_cc_size_for_adaptive_mcl": parameters.min_cc_size_for_adaptive_mcl,
+            "modularity_threshold": parameters.modularity_threshold,
+            "inflation": parameters.inflation,
+            "inflation_min": parameters.inflation_min,
+            "inflation_max": parameters.inflation_max,
+        },
+    )
+    write_adaptive_cc_metrics(metrics_dir / "adaptive_cc_metrics.tsv", decisions)
+    write_metrics(parameters, edges, clusters, decisions, mode="adaptive")
+    return {
+        "mcl_mode": "adaptive",
+        "input_node_count": len(nodes_from_edges(edges)),
+        "input_edge_count": len(edges),
+        "cc_count": len(components),
+        "skip_small_cc_count": sum(1 for decision in decisions if decision.mcl_action == "skip_small_cc"),
+        "default_inflation_cc_count": sum(1 for decision in decisions if decision.mcl_action == "default_inflation"),
+        "adaptive_inflation_cc_count": sum(1 for decision in decisions if decision.mcl_action == "adaptive_inflation"),
+        "cluster_count": len(clusters),
+    }
+
+
+def run_one_adaptive_job(
+    parameters: MclParameters,
+    decision: CcMclDecision,
+    edges: list[MclEdge],
+    jobs_dir: Path,
+) -> None:
+    path = job_dir(jobs_dir, decision.cc_id)
+    ensure_dir(path)
+    write_json(
+        path / "params.json",
+        {
+            "cc_id": decision.cc_id,
+            "protein_count": len(decision.nodes),
+            "edge_count": decision.edge_count,
+            "density": decision.density,
+            "modularity": decision.modularity,
+            "community_count": decision.community_count,
+            "inflation": decision.inflation,
+            "mcl_action": decision.mcl_action,
+        },
+    )
+    try:
+        clusters = run_mcl(edges, path, parameters.mcl_executable, decision.inflation)
+        write_clusters(path / "clusters.tsv", clusters)
+        write_done_status(path, decision.cc_id, decision.inflation, decision.mcl_action, len(clusters))
+    except Exception as exc:
+        write_failed_status(path, decision.cc_id, decision.inflation, decision.mcl_action, str(exc))
+        raise
+
+
+def write_adaptive_cc_metrics(path: Path, decisions: list[CcMclDecision]) -> None:
+    write_tsv(
+        path,
+        ["cc_id", "protein_count", "edge_count", "density", "modularity", "community_count", "inflation", "mcl_action"],
+        (
+            [
+                decision.cc_id,
+                len(decision.nodes),
+                decision.edge_count,
+                f"{decision.density:.6g}",
+                f"{decision.modularity:.6g}",
+                decision.community_count,
+                f"{decision.inflation:.6g}",
+                decision.mcl_action,
+            ]
+            for decision in decisions
+        ),
+    )
+
+
+def write_metrics(
+    parameters: MclParameters,
+    edges: list[MclEdge],
+    clusters: list[list[int]],
+    decisions: list[CcMclDecision],
+    mode: str,
+) -> None:
+    write_json(
+        parameters.output_dir / "metrics" / "mcl_metrics.json",
+        {
+            "mcl_mode": mode,
+            "input_node_count": len(nodes_from_edges(edges)),
+            "input_edge_count": len(edges),
+            "cluster_count": len(clusters),
+            "cluster_sizes": sorted([len(cluster) for cluster in clusters], reverse=True),
+            "min_cc_size_for_adaptive_mcl": parameters.min_cc_size_for_adaptive_mcl,
+            "modularity_threshold": parameters.modularity_threshold,
+            "inflation": parameters.inflation,
+            "inflation_min": parameters.inflation_min,
+            "inflation_max": parameters.inflation_max,
+            "skip_small_cc_count": sum(1 for decision in decisions if decision.mcl_action == "skip_small_cc"),
+            "default_inflation_cc_count": sum(1 for decision in decisions if decision.mcl_action == "default_inflation"),
+            "adaptive_inflation_cc_count": sum(1 for decision in decisions if decision.mcl_action == "adaptive_inflation"),
+        },
+    )
+
+
+def job_dir(jobs_dir: Path, cc_id: int) -> Path:
+    return jobs_dir / f"cc_{cc_id:05d}"
+
+
+def sort_clusters(clusters: list[list[int]]) -> list[list[int]]:
+    return sorted((sorted(cluster) for cluster in clusters if cluster), key=lambda cluster: (-len(cluster), cluster[0]))

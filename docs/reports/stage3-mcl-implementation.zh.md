@@ -1,0 +1,275 @@
+# 第三部分实现报告：MCL / Adaptive MCL
+
+## 当前调用方式
+
+第三部分已经接入总流程：
+
+```text
+python -m nwnet run --input-dir <fasta_dir> --output-dir <output_dir>
+```
+
+内部连接关系：
+
+```text
+output/network_optimization/optimized_network.tsv
+        |
+        v
+output/mcl/adaptive/clusters.tsv
+```
+
+默认 MCL 模式为：
+
+```text
+--mcl-mode adaptive
+```
+
+也可以选择：
+
+```text
+--mcl-mode global
+```
+
+## 第三部分功能
+
+第三部分完成以下工作：
+
+1. 读取第二部分生成的 `optimized_network.tsv`。
+2. 支持 global MCL：全图一次性运行 MCL。
+3. 支持 adaptive MCL：按 connected component 分别决定是否运行 MCL 和使用什么 inflation。
+4. 小 CC 直接作为一个 cluster 输出。
+5. 大 CC 使用 igraph Louvain 模块度分析。
+6. 根据模块度和密度决定 adaptive inflation。
+7. adaptive MCL job 支持断点续接。
+8. 输出整数 ID 聚类结果，供第四部分 orthogroup 输出使用。
+
+第三部分固定使用 `igraph` 执行 Louvain 社区检测：
+
+```text
+igraph.Graph.community_multilevel(weights=...)
+```
+
+项目依赖中已声明：
+
+```text
+igraph>=0.11
+```
+
+## 屏幕输出
+
+第三部分运行时会打印关键进度信息，包括：
+
+- 读取的 `optimized_network.tsv` 路径。
+- MCL 输入边数和 MCL 模式。
+- Global MCL 的 inflation、cluster 数和输出路径。
+- Adaptive MCL 的 connected component 数量和小 CC 阈值。
+- CC 决策分析进度条，例如 `[2026-07-10 21:35:12] Adaptive CC analysis: [##########--------------------] 1000/3000 ( 33.3%)`。
+- CC 决策汇总数量：`skip_small / default_inflation / adaptive_inflation`。
+- adaptive MCL 需要外部 MCL 的任务数、待运行任务数和并行任务数。
+- adaptive MCL job 进度条，例如 `[2026-07-10 21:35:12] Adaptive MCL: [#####-------------------------] 5/30 ( 16.7%)`。
+- 最终输出 cluster 数和 `clusters.tsv` 路径。
+
+以上屏幕输出会同步追加保存到总输出目录下的 `nwnet.log`。
+
+## 输入文件
+
+```text
+output/network_optimization/optimized_network.tsv
+```
+
+字段：
+
+```text
+source_protein_index	target_protein_index	final_weight
+```
+
+## Global MCL
+
+Global MCL 会直接对整个优化网络运行外部 `mcl`：
+
+```text
+mcl input_network.tsv --abc -I <inflation> -o mcl_output.txt
+```
+
+默认 inflation：
+
+```text
+--inflation 1.2
+```
+
+输出：
+
+```text
+output/mcl/global/clusters.tsv
+output/mcl/global/mcl_params.json
+```
+
+## Adaptive MCL
+
+Adaptive MCL 默认启用。
+
+规则：
+
+```text
+CC size < 10
+```
+
+的小 CC 不运行 MCL，直接作为一个 cluster。
+
+大 CC 会先计算：
+
+- 无权 density
+- igraph Louvain 模块度 Q
+- Louvain community 数量
+
+如果：
+
+```text
+Q < 0.3
+```
+
+使用默认 inflation：
+
+```text
+1.2
+```
+
+否则使用 adaptive inflation。
+
+## Adaptive Inflation
+
+公式：
+
+```text
+I = I_max - (I_max - I_min) * sqrt(density)
+```
+
+默认：
+
+```text
+I_min = 1.2
+I_max = 2.4
+```
+
+示例：
+
+```text
+density = 1.00 -> inflation = 1.20
+density = 0.25 -> inflation = 1.80
+density = 0.04 -> inflation = 2.16
+density = 0.00 -> inflation = 2.40
+```
+
+## 输出文件
+
+```text
+output/mcl/
+  adaptive/
+    clusters.tsv
+    mcl_params.json
+  adaptive_jobs/
+    cc_00012/
+      input_network.tsv
+      params.json
+      clusters.tsv
+      status.json
+  global/
+    clusters.tsv
+    mcl_params.json
+  metrics/
+    adaptive_cc_metrics.tsv
+    mcl_metrics.json
+```
+
+`clusters.tsv` 字段：
+
+```text
+cluster_id	protein_index
+```
+
+每个 CC 的详细拓扑指标仍然保存在：
+
+```text
+output/mcl/metrics/adaptive_cc_metrics.tsv
+```
+
+屏幕不再逐行打印每个 CC 的 density、Q 和 action，避免大数据集时日志过长。
+
+## 文件结构
+
+四个部分的总文件结构单独保存在：
+
+```text
+docs/reports/project-file-structure.zh.md
+```
+
+本节只列出第三部分需要关注的局部结构：
+
+```text
+nwnet/
+  parameters.py          全流程统一参数定义
+  pipeline.py            总流程调度，第三部分由这里调用
+
+  mcl/
+    __init__.py
+    pipeline.py          第三部分主流程
+    graph_io.py          optimized_network 与 clusters 读写
+    louvain.py           CC、density、igraph Louvain 和模块度
+    adaptive.py          adaptive inflation 决策
+    mcl_runner.py        外部 MCL 调用与输出解析
+    jobs.py              adaptive MCL job 状态
+```
+
+## 当前参数
+
+第三部分参数仍然来自统一参数文件：
+
+```text
+nwnet/parameters.py
+```
+
+相关参数：
+
+```text
+--mcl-mode
+--mcl-executable
+--inflation
+--min-cc-size-for-adaptive-mcl
+--modularity-threshold
+--inflation-min
+--inflation-max
+--cpus
+--force
+```
+
+## 工具检查
+
+程序会检查本次运行实际会用到的工具：
+
+- `--align-method diamond` 时检查 DIAMOND。
+- `--align-method blastp` 时检查 BLASTP / makeblastdb。
+- `--align-method mmseqs2` 时检查 MMseqs2。
+- `--mcl-mode global` 时在流程开始前检查 MCL。
+- `--mcl-mode adaptive` 时，只有存在需要运行 Louvain/MCL 的大 CC，才检查 `igraph` / MCL。
+
+## 测试结果
+
+已运行：
+
+```text
+python -m unittest discover -s tests -v
+```
+
+结果：
+
+```text
+Ran 21 tests
+OK
+```
+
+第三部分新增测试覆盖：
+
+- adaptive inflation 的平方根密度模型。
+- 无权 density 计算。
+- igraph Louvain 模块度可识别松散双模块结构。
+- 小 CC 跳过 MCL 并直接输出 cluster。
+- adaptive pipeline 可在不调用外部 MCL 的情况下输出小 CC clusters。

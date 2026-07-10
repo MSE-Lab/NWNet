@@ -1,0 +1,225 @@
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+
+from nwnet.alignment import SearchBackend, get_backend
+from nwnet.alignment.hits import parse_backend_hits, read_hits, write_hits
+from nwnet.core.io_utils import atomic_replace, ensure_dir, write_tsv
+from nwnet.core.models import AlignmentHit, GenomeRecord, ProteinRecord
+from nwnet.core.progress import log, progress_bar, stage
+from nwnet.core.scheduler import choose_cpu_layout
+from nwnet.initial_network.fasta import build_records, discover_fasta_files
+from nwnet.initial_network.jobs import (
+    ComparisonJob,
+    is_job_complete,
+    job_dir,
+    utc_now,
+    write_done_status,
+    write_failed_status,
+)
+from nwnet.initial_network.mapping import protein_lookup, write_mappings
+from nwnet.initial_network.small_world import build_newman_watts_strogatz, write_genome_network
+from nwnet.parameters import InitialNetworkParameters
+
+
+def run_pipeline(parameters: InitialNetworkParameters) -> dict[str, object]:
+    stage("Stage 1: initial network construction")
+    log(f"Reading FASTA files from: {parameters.input_dir}")
+    fasta_files = discover_fasta_files(parameters.input_dir)
+    log(f"Discovered FASTA files: {len(fasta_files)}")
+    genomes, proteins = build_records(fasta_files)
+    log(f"Parsed genomes: {len(genomes)}")
+    log(f"Parsed proteins: {len(proteins)}")
+    write_mappings(parameters.output_dir, genomes, proteins)
+    log(f"Wrote mapping files: {parameters.output_dir / 'mappings'}")
+
+    sw_result = build_newman_watts_strogatz(
+        len(genomes),
+        k=parameters.k,
+        p=parameters.p,
+        seed=parameters.seed,
+        user_supplied_k=parameters.k is not None,
+    )
+    write_genome_network(parameters.output_dir, genomes, sw_result)
+    log(f"Small-world parameters: n={len(genomes)}, k={sw_result.k}, p={parameters.p}, seed={parameters.seed}")
+    log(
+        "Small-world metrics: "
+        f"edges={sw_result.metrics['edge_count']}, "
+        f"connected={sw_result.metrics['is_connected']}, "
+        f"components={sw_result.metrics['component_count']}, "
+        f"clustering={sw_result.metrics['average_clustering']:.6g}"
+    )
+    for warning in sw_result.warnings:
+        log(f"WARNING: {warning}")
+
+    jobs = make_jobs(genomes, sw_result.edges)
+    write_job_manifest(parameters.output_dir, jobs, status_base_dir=parameters.output_dir / "alignments")
+    pending_jobs = select_pending_jobs(parameters.output_dir / "alignments", jobs, parameters.force)
+    layout = choose_cpu_layout(parameters.cpus, len(pending_jobs))
+    log(f"Genome-pair comparison jobs: total={len(jobs)}, pending={len(pending_jobs)}")
+    log(f"CPU layout: parallel_jobs={layout.parallel_jobs}, threads_per_job={layout.threads_per_job}, used_cpus={layout.used_cpus}")
+
+    backend = get_backend(parameters.align_method)
+    if pending_jobs:
+        log(f"Running genome-pair alignments with {parameters.align_method}")
+        backend.check_available()
+        run_jobs(parameters, backend, proteins, pending_jobs, layout.threads_per_job, layout.parallel_jobs)
+        log("Genome-pair alignments finished")
+    else:
+        log("No pending genome-pair alignments; all completed jobs are reused")
+
+    merged_hits = merge_completed_hits(parameters.output_dir / "alignments", jobs)
+    write_initial_network(parameters.output_dir, merged_hits)
+    write_job_manifest(parameters.output_dir, jobs, status_base_dir=parameters.output_dir / "alignments")
+    log(f"Merged initial protein edges: {len(merged_hits)}")
+    log(f"Wrote initial network: {parameters.output_dir / 'initial_network' / 'initial_protein_network.tsv'}")
+
+    return {
+        "genome_count": len(genomes),
+        "protein_count": len(proteins),
+        "comparison_job_count": len(jobs),
+        "pending_job_count": len(pending_jobs),
+        "parallel_jobs": layout.parallel_jobs,
+        "threads_per_job": layout.threads_per_job,
+        "initial_edge_count": len(merged_hits),
+        "small_world_warnings": sw_result.warnings,
+        "small_world_metrics": sw_result.metrics,
+    }
+
+
+def make_jobs(genomes: list[GenomeRecord], genome_edges: list[tuple[int, int]]) -> list[ComparisonJob]:
+    genome_by_index = {genome.genome_index: genome for genome in genomes}
+    return [ComparisonJob(genome_by_index[source], genome_by_index[target]) for source, target in genome_edges]
+
+
+def select_pending_jobs(base_dir: Path, jobs: list[ComparisonJob], force: bool) -> list[ComparisonJob]:
+    if force:
+        return jobs
+    return [job for job in jobs if not is_job_complete(job_dir(base_dir, job))]
+
+
+def run_jobs(
+    parameters: InitialNetworkParameters,
+    backend: SearchBackend,
+    proteins: list[ProteinRecord],
+    jobs: list[ComparisonJob],
+    threads_per_job: int,
+    parallel_jobs: int,
+) -> None:
+    protein_by_id = protein_lookup(proteins)
+    alignment_parameters = {
+        "min_identity": parameters.min_identity,
+        "min_coverage": parameters.min_coverage,
+        "max_evalue": parameters.max_evalue,
+        "weighting": parameters.weighting,
+        "align_method": backend.name,
+    }
+    with ThreadPoolExecutor(max_workers=parallel_jobs) as executor:
+        futures = [
+            executor.submit(
+                run_one_job,
+                parameters.output_dir / "alignments",
+                job,
+                backend,
+                protein_by_id,
+                threads_per_job,
+                alignment_parameters,
+            )
+            for job in jobs
+        ]
+        completed = 0
+        total = len(futures)
+        for future in as_completed(futures):
+            future.result()
+            completed += 1
+            progress_bar("Genome-pair alignment", completed, total)
+
+
+def run_one_job(
+    alignments_dir: Path,
+    job: ComparisonJob,
+    backend: SearchBackend,
+    protein_by_id: dict[str, ProteinRecord],
+    threads: int,
+    parameters: dict[str, object],
+) -> None:
+    path = job_dir(alignments_dir, job)
+    ensure_dir(path)
+    started_at = utc_now()
+    try:
+        raw_hits = backend.search(
+            job.source.fasta_path,
+            job.target.fasta_path,
+            path,
+            threads=threads,
+            evalue=float(parameters["max_evalue"]),
+        )
+        hits = parse_backend_hits(
+            raw_hits,
+            protein_by_id,
+            min_identity=float(parameters["min_identity"]),
+            min_coverage=float(parameters["min_coverage"]),
+            max_evalue=float(parameters["max_evalue"]),
+            weighting=str(parameters["weighting"]),
+        )
+        tmp_hits = path / "hits.tmp.tsv"
+        write_hits(tmp_hits, hits)
+        atomic_replace(tmp_hits, path / "hits.tsv")
+        write_done_status(path, job, backend.name, parameters, started_at, len(hits))
+    except Exception as exc:
+        write_failed_status(path, job, backend.name, parameters, started_at, str(exc))
+        raise
+
+
+def merge_completed_hits(alignments_dir: Path, jobs: list[ComparisonJob]) -> list[AlignmentHit]:
+    merged: list[AlignmentHit] = []
+    for job in jobs:
+        path = job_dir(alignments_dir, job)
+        if is_job_complete(path):
+            merged.extend(read_hits(path / "hits.tsv"))
+    return merged
+
+
+def write_initial_network(output_dir: Path, hits: list[AlignmentHit]) -> None:
+    write_tsv(
+        output_dir / "initial_network" / "initial_protein_network.tsv",
+        ["source_protein_index", "target_protein_index", "weight", "identity", "coverage", "evalue", "bitscore"],
+        (
+            [
+                hit.query_protein_index,
+                hit.subject_protein_index,
+                f"{hit.weight:.6g}",
+                f"{hit.identity:.6g}",
+                f"{hit.coverage:.6g}",
+                f"{hit.evalue:.6g}",
+                f"{hit.bitscore:.6g}",
+            ]
+            for hit in hits
+        ),
+    )
+
+
+def write_job_manifest(output_dir: Path, jobs: list[ComparisonJob], status_base_dir: Path) -> None:
+    write_tsv(
+        output_dir / "manifests" / "comparison_jobs.tsv",
+        [
+            "job_id",
+            "source_genome_index",
+            "target_genome_index",
+            "source_genome_id",
+            "target_genome_id",
+            "status",
+        ],
+        (
+            [
+                job.job_id,
+                job.source.genome_index,
+                job.target.genome_index,
+                job.source.genome_id,
+                job.target.genome_id,
+                "done" if is_job_complete(job_dir(status_base_dir, job)) else "pending",
+            ]
+            for job in jobs
+        ),
+    )

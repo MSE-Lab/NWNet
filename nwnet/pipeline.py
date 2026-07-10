@@ -1,0 +1,83 @@
+from __future__ import annotations
+
+from time import perf_counter
+
+from nwnet.initial_network.pipeline import run_pipeline as run_initial_network_pipeline
+from nwnet.mcl.pipeline import run_pipeline as run_mcl_pipeline
+from nwnet.network_optimization.pipeline import run_pipeline as run_network_optimization_pipeline
+from nwnet.orthogroups.pipeline import run_pipeline as run_orthogroup_pipeline
+from nwnet.core.progress import configure_log_file, log, stage
+from nwnet.parameters import (
+    PipelineParameters,
+    initial_parameters,
+    mcl_parameters,
+    network_optimization_parameters,
+    orthogroup_parameters,
+)
+from nwnet.preflight import check_preflight
+
+
+def run_pipeline(parameters: PipelineParameters) -> dict[str, object]:
+    configure_log_file(parameters.output_dir / "nwnet.log")
+    total_started = perf_counter()
+    timings: dict[str, float] = {}
+    stage("NWNet pipeline started")
+    log(f"Log file: {parameters.output_dir / 'nwnet.log'}")
+    log(f"Input FASTA directory: {parameters.input_dir}")
+    log(f"Output directory: {parameters.output_dir}")
+    log(f"CPUs: {parameters.cpus}")
+    log(f"Alignment method: {parameters.align_method}")
+    log(f"MCL mode: {parameters.mcl_mode}")
+    _preflight_result, timings["Preflight checks"] = timed_step("Preflight checks", lambda: check_preflight(parameters))
+    initial_summary, timings["Stage 1 initial network"] = timed_step(
+        "Stage 1 initial network",
+        lambda: run_initial_network_pipeline(initial_parameters(parameters)),
+    )
+    optimization_summary, timings["Stage 2 network optimization"] = timed_step(
+        "Stage 2 network optimization",
+        lambda: run_network_optimization_pipeline(network_optimization_parameters(parameters)),
+    )
+    mcl_summary, timings["Stage 3 MCL"] = timed_step(
+        "Stage 3 MCL",
+        lambda: run_mcl_pipeline(mcl_parameters(parameters)),
+    )
+    orthogroup_summary, timings["Stage 4 orthogroup output"] = timed_step(
+        "Stage 4 orthogroup output",
+        lambda: run_orthogroup_pipeline(orthogroup_parameters(parameters)),
+    )
+    total_elapsed = perf_counter() - total_started
+    stage("NWNet pipeline finished")
+    log(f"Final orthogroups: {orthogroup_summary['orthogroup_count']}")
+    log(f"Final output directory: {parameters.output_dir / 'Orthogroups'}")
+    log("Runtime summary:")
+    for name, elapsed in timings.items():
+        log(f"  {name}: {format_elapsed(elapsed)}")
+    log(f"  Total: {format_elapsed(total_elapsed)}")
+    return {
+        "initial_network": initial_summary,
+        "network_optimization": optimization_summary,
+        "mcl": mcl_summary,
+        "orthogroups": orthogroup_summary,
+        "output_dir": str(parameters.output_dir),
+        "timings": timings | {"total": total_elapsed},
+    }
+
+
+def timed_step(name: str, func):
+    started = perf_counter()
+    result = func()
+    elapsed = perf_counter() - started
+    log(f"{name} finished in {format_elapsed(elapsed)}")
+    return result, elapsed
+
+
+def format_elapsed(seconds: float) -> str:
+    seconds = max(0.0, seconds)
+    hours, remainder = divmod(int(seconds), 3600)
+    minutes, whole_seconds = divmod(remainder, 60)
+    milliseconds = int((seconds - int(seconds)) * 1000)
+    if hours:
+        return f"{hours}h {minutes}m {whole_seconds}.{milliseconds:03d}s"
+    if minutes:
+        return f"{minutes}m {whole_seconds}.{milliseconds:03d}s"
+    return f"{whole_seconds}.{milliseconds:03d}s"

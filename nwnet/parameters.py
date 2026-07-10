@@ -1,0 +1,230 @@
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass
+from pathlib import Path
+
+
+@dataclass(frozen=True)
+class InitialNetworkParameters:
+    input_dir: Path
+    output_dir: Path
+    align_method: str = "diamond"
+    cpus: int = 1
+    k: int | None = None
+    p: float = 0.2
+    seed: int = 42
+    min_identity: float = 20.0
+    min_coverage: float = 0.5
+    max_evalue: float = 1e-5
+    weighting: str = "identity"
+    force: bool = False
+
+
+@dataclass(frozen=True)
+class NetworkOptimizationParameters:
+    input_network: Path
+    proteins_tsv: Path
+    sequence_fasta: Path
+    output_dir: Path
+    align_method: str = "diamond"
+    cpus: int = 1
+    network_method: str = "rbh"
+    min_weight: float = 0.2
+    min_cc_size_for_representatives: int = 5
+    min_representatives: int = 1
+    max_representatives: int = 5
+    skip_largest_meta_components: int = 3
+    max_meta_component_protein_count: int = 5000
+    min_identity: float = 20.0
+    min_coverage: float = 0.5
+    max_evalue: float = 1e-5
+    weighting: str = "identity"
+    force: bool = False
+
+
+@dataclass(frozen=True)
+class MclParameters:
+    input_network: Path
+    output_dir: Path
+    mcl_mode: str = "adaptive"
+    mcl_executable: str = "mcl"
+    inflation: float = 1.2
+    min_cc_size_for_adaptive_mcl: int = 10
+    modularity_threshold: float = 0.3
+    inflation_min: float = 1.2
+    inflation_max: float = 2.4
+    cpus: int = 1
+    force: bool = False
+
+
+@dataclass(frozen=True)
+class OrthogroupParameters:
+    clusters_tsv: Path
+    genomes_tsv: Path
+    proteins_tsv: Path
+    output_dir: Path
+    benchmark_export: str = "none"
+
+
+@dataclass(frozen=True)
+class PipelineParameters:
+    input_dir: Path
+    output_dir: Path
+    align_method: str = "diamond"
+    cpus: int = 1
+    k: int | None = None
+    p: float = 0.2
+    seed: int = 42
+    min_identity: float = 20.0
+    min_coverage: float = 0.5
+    max_evalue: float = 1e-5
+    weighting: str = "identity"
+    force: bool = False
+    network_method: str = "rbh"
+    min_weight: float = 0.2
+    min_cc_size_for_representatives: int = 5
+    min_representatives: int = 1
+    max_representatives: int = 5
+    skip_largest_meta_components: int = 3
+    max_meta_component_protein_count: int = 5000
+    mcl_mode: str = "adaptive"
+    mcl_executable: str = "mcl"
+    inflation: float = 1.2
+    min_cc_size_for_adaptive_mcl: int = 10
+    modularity_threshold: float = 0.3
+    inflation_min: float = 1.2
+    inflation_max: float = 2.4
+    benchmark_export: str = "none"
+
+
+def add_pipeline_arguments(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    run = subparsers.add_parser(
+        "run",
+        help="Run the NWNet pipeline from FASTA input through orthogroup output.",
+        description="Run initial network construction, network optimization, MCL clustering, and orthogroup result output in one workflow.",
+    )
+    run.set_defaults(command="run")
+    run.add_argument("--input-dir", required=True, type=Path, help="Directory containing protein FASTA files; each file represents one genome.")
+    run.add_argument("--output-dir", required=True, type=Path, help="Pipeline output directory.")
+    run.add_argument("--align-method", default="diamond", choices=["diamond", "blastp", "mmseqs2"], help="Alignment method used wherever sequence comparison is needed. Default: diamond.")
+    run.add_argument("--cpus", default=1, type=int, help="Total CPU budget shared by pipeline stages. Default: 1.")
+    run.add_argument("--k", default=None, type=int, help="Small-world neighborhood size. Default: n/4; odd values are adjusted when possible.")
+    run.add_argument("--p", default=0.2, type=float, help="Newman-Watts-Strogatz random long-range edge probability. Default: 0.2.")
+    run.add_argument("--seed", default=42, type=int, help="Random seed for small-world genome graph construction. Default: 42.")
+    run.add_argument("--min-identity", default=20.0, type=float, help="Minimum percent identity retained as a hit. Default: 20.0.")
+    run.add_argument("--min-coverage", default=0.5, type=float, help="Minimum coverage retained as a hit. Default: 0.5.")
+    run.add_argument("--max-evalue", default=1e-5, type=float, help="Maximum e-value retained as a hit. Default: 1e-5.")
+    run.add_argument("--weighting", default="identity", choices=["identity", "bitscore", "evalue"], help="Edge weighting strategy. Default: identity.")
+    run.add_argument("--force", action="store_true", help="Rerun completed resumable jobs.")
+    run.add_argument("--network-method", default="rbh", choices=["rbh", "cutoff", "global-best-hit"], help="Base network filtering method. Default: rbh.")
+    run.add_argument("--min-weight", default=0.2, type=float, help="Minimum weight for cutoff filtering. Default: 0.2.")
+    run.add_argument("--min-cc-size-for-representatives", default=5, type=int, help="CCs smaller than this do not select representatives. Default: 5.")
+    run.add_argument("--max-representatives", default=5, type=int, help="Maximum representatives selected from one CC. Default: 5.")
+    run.add_argument("--skip-largest-meta-components", default=3, type=int, help="Skip this many largest meta-components before cross-CC all-to-all. Default: 3.")
+    run.add_argument("--max-meta-component-protein-count", default=5000, type=int, help="Skip cross-CC all-to-all for meta-components larger than this. Default: 5000.")
+    run.add_argument("--mcl-mode", default="adaptive", choices=["global", "adaptive"], help="MCL mode. Default: adaptive.")
+    run.add_argument("--mcl-executable", default="mcl", help="Path or name of the MCL executable. Default: mcl.")
+    run.add_argument("--inflation", default=1.2, type=float, help="Default/global MCL inflation value. Default: 1.2.")
+    run.add_argument("--min-cc-size-for-adaptive-mcl", default=10, type=int, help="Adaptive MCL skips CCs smaller than this and outputs them as one cluster. Default: 10.")
+    run.add_argument("--modularity-threshold", default=0.3, type=float, help="Louvain modularity threshold for adaptive inflation. Default: 0.3.")
+    run.add_argument("--inflation-min", default=1.2, type=float, help="Minimum adaptive inflation. Default: 1.2.")
+    run.add_argument("--inflation-max", default=2.4, type=float, help="Maximum adaptive inflation. Default: 2.4.")
+    run.add_argument("--benchmark-export", default="none", choices=["none", "pairwise"], help="Optional benchmark export format. Default: none.")
+
+
+def pipeline_parameters_from_args(args: argparse.Namespace) -> PipelineParameters:
+    return PipelineParameters(
+        input_dir=args.input_dir,
+        output_dir=args.output_dir,
+        align_method=args.align_method,
+        cpus=args.cpus,
+        k=args.k,
+        p=args.p,
+        seed=args.seed,
+        min_identity=args.min_identity,
+        min_coverage=args.min_coverage,
+        max_evalue=args.max_evalue,
+        weighting=args.weighting,
+        force=args.force,
+        network_method=args.network_method,
+        min_weight=args.min_weight,
+        min_cc_size_for_representatives=args.min_cc_size_for_representatives,
+        max_representatives=args.max_representatives,
+        skip_largest_meta_components=args.skip_largest_meta_components,
+        max_meta_component_protein_count=args.max_meta_component_protein_count,
+        mcl_mode=args.mcl_mode,
+        mcl_executable=args.mcl_executable,
+        inflation=args.inflation,
+        min_cc_size_for_adaptive_mcl=args.min_cc_size_for_adaptive_mcl,
+        modularity_threshold=args.modularity_threshold,
+        inflation_min=args.inflation_min,
+        inflation_max=args.inflation_max,
+        benchmark_export=args.benchmark_export,
+    )
+
+
+def mcl_parameters(parameters: PipelineParameters) -> MclParameters:
+    return MclParameters(
+        input_network=parameters.output_dir / "network_optimization" / "optimized_network.tsv",
+        output_dir=parameters.output_dir / "mcl",
+        mcl_mode=parameters.mcl_mode,
+        mcl_executable=parameters.mcl_executable,
+        inflation=parameters.inflation,
+        min_cc_size_for_adaptive_mcl=parameters.min_cc_size_for_adaptive_mcl,
+        modularity_threshold=parameters.modularity_threshold,
+        inflation_min=parameters.inflation_min,
+        inflation_max=parameters.inflation_max,
+        cpus=parameters.cpus,
+        force=parameters.force,
+    )
+
+
+def orthogroup_parameters(parameters: PipelineParameters) -> OrthogroupParameters:
+    return OrthogroupParameters(
+        clusters_tsv=parameters.output_dir / "mcl" / parameters.mcl_mode / "clusters.tsv",
+        genomes_tsv=parameters.output_dir / "mappings" / "genomes.tsv",
+        proteins_tsv=parameters.output_dir / "mappings" / "proteins.tsv",
+        output_dir=parameters.output_dir / "Orthogroups",
+        benchmark_export=parameters.benchmark_export,
+    )
+
+
+def initial_parameters(parameters: PipelineParameters) -> InitialNetworkParameters:
+    return InitialNetworkParameters(
+        input_dir=parameters.input_dir,
+        output_dir=parameters.output_dir,
+        align_method=parameters.align_method,
+        cpus=parameters.cpus,
+        k=parameters.k,
+        p=parameters.p,
+        seed=parameters.seed,
+        min_identity=parameters.min_identity,
+        min_coverage=parameters.min_coverage,
+        max_evalue=parameters.max_evalue,
+        weighting=parameters.weighting,
+        force=parameters.force,
+    )
+
+
+def network_optimization_parameters(parameters: PipelineParameters) -> NetworkOptimizationParameters:
+    return NetworkOptimizationParameters(
+        input_network=parameters.output_dir / "initial_network" / "initial_protein_network.tsv",
+        proteins_tsv=parameters.output_dir / "mappings" / "proteins.tsv",
+        sequence_fasta=parameters.output_dir / "mappings" / "protein_sequences.faa",
+        output_dir=parameters.output_dir / "network_optimization",
+        align_method=parameters.align_method,
+        cpus=parameters.cpus,
+        network_method=parameters.network_method,
+        min_weight=parameters.min_weight,
+        min_cc_size_for_representatives=parameters.min_cc_size_for_representatives,
+        min_representatives=parameters.min_representatives,
+        max_representatives=parameters.max_representatives,
+        skip_largest_meta_components=parameters.skip_largest_meta_components,
+        max_meta_component_protein_count=parameters.max_meta_component_protein_count,
+        min_identity=parameters.min_identity,
+        min_coverage=parameters.min_coverage,
+        max_evalue=parameters.max_evalue,
+        weighting=parameters.weighting,
+        force=parameters.force,
+    )

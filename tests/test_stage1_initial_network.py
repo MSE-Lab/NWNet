@@ -1,0 +1,188 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from nwnet.cli import build_parser
+from nwnet.alignment.hits import compute_coverage, compute_weight, parse_backend_hits
+from nwnet.initial_network.fasta import build_records, discover_fasta_files
+from nwnet.initial_network import InitialNetworkParameters, run_pipeline
+from nwnet.initial_network.jobs import is_job_complete
+from nwnet.parameters import PipelineParameters, pipeline_parameters_from_args
+from nwnet.pipeline import run_pipeline as run_full_pipeline
+from nwnet.core.scheduler import choose_cpu_layout
+from nwnet.initial_network.small_world import build_newman_watts_strogatz, normalize_k
+
+
+class FakeBackend:
+    name = "diamond"
+
+    def __init__(self) -> None:
+        self.search_calls = 0
+
+    def check_available(self) -> None:
+        return None
+
+    def search(self, query_fasta: Path, subject_fasta: Path, work_dir: Path, threads: int, evalue: float) -> Path:
+        self.search_calls += 1
+        raw_hits = work_dir / "raw_hits.tsv"
+        query_id = _first_id(query_fasta)
+        subject_id = _first_id(subject_fasta)
+        raw_hits.write_text(
+            f"{query_id}\t{subject_id}\t45.0\t10\t10\t10\t1e-20\t80\n",
+            encoding="utf-8",
+        )
+        return raw_hits
+
+
+class Stage1Tests(unittest.TestCase):
+    def test_build_records_uses_full_protein_id(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "g1.faa").write_text(
+                ">GCA_1|ORF_00008 desc\nMKT\n>GCA_1|ORF_00009\nAAA\n",
+                encoding="utf-8",
+            )
+            (root / "g2.faa").write_text(">GCA_2|ORF_00008 desc\nMKT\n", encoding="utf-8")
+
+            genomes, proteins = build_records(discover_fasta_files(root))
+
+            self.assertEqual([genome.genome_id for genome in genomes], ["GCA_1", "GCA_2"])
+            self.assertEqual(proteins[0].protein_id, "GCA_1|ORF_00008")
+            self.assertEqual(proteins[2].protein_id, "GCA_2|ORF_00008")
+            self.assertEqual(proteins[2].local_protein_id, "ORF_00008")
+
+    def test_user_odd_k_is_adjusted_and_warned(self) -> None:
+        k, warnings = normalize_k(n=12, k=3, user_supplied=True)
+        self.assertEqual(k, 4)
+        self.assertIn("adjusted", warnings[0])
+
+    def test_small_world_metrics_are_reported(self) -> None:
+        result = build_newman_watts_strogatz(n=8, k=2, p=0.2, seed=1, user_supplied_k=True)
+        self.assertIn("is_connected", result.metrics)
+        self.assertIn("average_clustering", result.metrics)
+        self.assertIn("average_shortest_path_length", result.metrics)
+        self.assertGreater(len(result.edges), 0)
+
+    def test_cpu_layout_prefers_four_threads_when_it_uses_same_total_cpu(self) -> None:
+        layout = choose_cpu_layout(total_cpus=100, unfinished_job_count=100)
+        self.assertEqual(layout.parallel_jobs, 25)
+        self.assertEqual(layout.threads_per_job, 4)
+        self.assertEqual(layout.used_cpus, 100)
+
+    def test_hit_filter_and_weighting(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            raw = root / "raw.tsv"
+            raw.write_text(
+                "G1|a\tG2|b\t19.0\t10\t10\t10\t1e-20\t80\n"
+                "G1|a\tG2|b\t45.0\t5\t20\t20\t1e-20\t80\n"
+                "G1|a\tG2|b\t45.0\t10\t10\t10\t1e-20\t80\n",
+                encoding="utf-8",
+            )
+            _, proteins = build_records(
+                [
+                    _write_fasta(root / "g1.faa", ">G1|a\nMMMMMMMMMM\n"),
+                    _write_fasta(root / "g2.faa", ">G2|b\nMMMMMMMMMM\n"),
+                ]
+            )
+            lookup = {protein.protein_id: protein for protein in proteins}
+
+            hits = parse_backend_hits(raw, lookup, 20.0, 0.5, 1e-5, "identity")
+
+            self.assertEqual(len(hits), 1)
+            self.assertEqual(hits[0].weight, 0.45)
+            self.assertEqual(compute_coverage(5, 20, 10), 0.25)
+            self.assertAlmostEqual(compute_weight(50, 100, 1e-20, "evalue"), 20.0)
+
+    def test_initial_network_pipeline_with_resume(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            input_dir = root / "input"
+            output_dir = root / "output"
+            input_dir.mkdir()
+            _write_fasta(input_dir / "g1.faa", ">G1|a\nMMMMMMMMMM\n")
+            _write_fasta(input_dir / "g2.faa", ">G2|b\nMMMMMMMMMM\n")
+            fake_backend = FakeBackend()
+
+            with patch("nwnet.initial_network.pipeline.get_backend", return_value=fake_backend):
+                summary = run_pipeline(
+                    InitialNetworkParameters(input_dir=input_dir, output_dir=output_dir, cpus=4, k=1)
+                )
+                resumed = run_pipeline(
+                    InitialNetworkParameters(input_dir=input_dir, output_dir=output_dir, cpus=4, k=1)
+                )
+
+            self.assertEqual(summary["initial_edge_count"], 1)
+            self.assertEqual(resumed["pending_job_count"], 0)
+            self.assertEqual(fake_backend.search_calls, 1)
+            self.assertTrue(is_job_complete(output_dir / "alignments" / "0__1"))
+            network = output_dir / "initial_network" / "initial_protein_network.tsv"
+            self.assertIn("source_protein_index", network.read_text(encoding="utf-8"))
+            self.assertIn("0\t1\t0.45", network.read_text(encoding="utf-8"))
+
+    def test_cli_run_uses_align_method_parameter(self) -> None:
+        parser = build_parser()
+        args = parser.parse_args(
+            [
+                "run",
+                "--input-dir",
+                "input",
+                "--output-dir",
+                "output",
+                "--align-method",
+                "blastp",
+            ]
+        )
+        parameters = pipeline_parameters_from_args(args)
+        self.assertEqual(parameters.align_method, "blastp")
+
+    def test_full_pipeline_connects_stage1_to_stage4(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            input_dir = root / "input"
+            output_dir = root / "output"
+            input_dir.mkdir()
+            _write_fasta(input_dir / "g1.faa", ">G1|a\nMMMMMMMMMM\n")
+            _write_fasta(input_dir / "g2.faa", ">G2|b\nMMMMMMMMMM\n")
+            fake_backend = FakeBackend()
+
+            with (
+                patch("nwnet.preflight.get_backend", return_value=fake_backend),
+                patch("nwnet.initial_network.pipeline.get_backend", return_value=fake_backend),
+            ):
+                summary = run_full_pipeline(
+                    PipelineParameters(
+                        input_dir=input_dir,
+                        output_dir=output_dir,
+                        cpus=4,
+                        k=1,
+                        min_cc_size_for_representatives=5,
+                    )
+                )
+
+            self.assertEqual(summary["initial_network"]["initial_edge_count"], 1)
+            self.assertEqual(summary["network_optimization"]["optimized_edge_count"], 1)
+            self.assertEqual(summary["mcl"]["cluster_count"], 1)
+            self.assertEqual(summary["orthogroups"]["orthogroup_count"], 1)
+            self.assertTrue((output_dir / "network_optimization" / "optimized_network.tsv").exists())
+            self.assertTrue((output_dir / "mcl" / "adaptive" / "clusters.tsv").exists())
+            self.assertTrue((output_dir / "Orthogroups" / "Orthogroups.txt").exists())
+
+
+def _write_fasta(path: Path, text: str) -> Path:
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def _first_id(path: Path) -> str:
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.startswith(">"):
+            return line[1:].split()[0]
+    raise AssertionError("missing FASTA header")
+
+
+if __name__ == "__main__":
+    unittest.main()

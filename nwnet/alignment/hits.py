@@ -1,0 +1,215 @@
+from __future__ import annotations
+
+import math
+from pathlib import Path
+from typing import Iterable
+
+from nwnet.core.io_utils import write_tsv
+from nwnet.core.models import AlignmentHit, ProteinRecord
+
+
+class HitFormatError(ValueError):
+    pass
+
+
+def compute_coverage(alignment_length: float, query_length: float, subject_length: float) -> float:
+    if query_length <= 0 or subject_length <= 0:
+        return 0.0
+    return min(alignment_length / query_length, alignment_length / subject_length)
+
+
+def compute_weight(identity: float, bitscore: float, evalue: float, weighting: str) -> float:
+    if weighting == "identity":
+        return identity / 100.0
+    if weighting == "bitscore":
+        return bitscore
+    if weighting == "evalue":
+        if evalue <= 0:
+            return 300.0
+        return -math.log10(evalue)
+    raise ValueError(f"Unsupported weighting strategy: {weighting}")
+
+
+def parse_backend_hits(
+    raw_hits_path: Path,
+    protein_by_id: dict[str, ProteinRecord],
+    min_identity: float,
+    min_coverage: float,
+    max_evalue: float,
+    weighting: str,
+) -> list[AlignmentHit]:
+    hits: list[AlignmentHit] = []
+    with raw_hits_path.open("r", encoding="utf-8") as handle:
+        for line_number, raw_line in enumerate(handle, start=1):
+            line = raw_line.strip()
+            if not line:
+                continue
+            fields = line.split("\t")
+            if len(fields) < 8:
+                raise HitFormatError(
+                    f"Expected at least 8 tabular fields in {raw_hits_path} line {line_number}."
+                )
+            query_id, subject_id = fields[0], fields[1]
+            if query_id not in protein_by_id or subject_id not in protein_by_id:
+                raise HitFormatError(
+                    f"Unknown protein ID in {raw_hits_path} line {line_number}: {query_id}, {subject_id}"
+                )
+            identity = float(fields[2])
+            alignment_length = float(fields[3])
+            query_length = float(fields[4])
+            subject_length = float(fields[5])
+            evalue = float(fields[6])
+            bitscore = float(fields[7])
+            coverage = compute_coverage(alignment_length, query_length, subject_length)
+            if identity < min_identity or coverage < min_coverage or evalue > max_evalue:
+                continue
+            query = protein_by_id[query_id]
+            subject = protein_by_id[subject_id]
+            if query.genome_index == subject.genome_index:
+                continue
+            hits.append(
+                AlignmentHit(
+                    query_protein_index=query.protein_index,
+                    subject_protein_index=subject.protein_index,
+                    query_genome_index=query.genome_index,
+                    subject_genome_index=subject.genome_index,
+                    identity=identity,
+                    coverage=coverage,
+                    evalue=evalue,
+                    bitscore=bitscore,
+                    weight=compute_weight(identity, bitscore, evalue, weighting),
+                )
+            )
+    return hits
+
+
+def parse_indexed_backend_hits(
+    raw_hits_path: Path,
+    genome_by_protein_index: dict[int, int],
+    min_identity: float,
+    min_coverage: float,
+    max_evalue: float,
+    weighting: str,
+) -> list[AlignmentHit]:
+    hits: list[AlignmentHit] = []
+    with raw_hits_path.open("r", encoding="utf-8") as handle:
+        for line_number, raw_line in enumerate(handle, start=1):
+            line = raw_line.strip()
+            if not line:
+                continue
+            fields = line.split("\t")
+            if len(fields) < 8:
+                raise HitFormatError(
+                    f"Expected at least 8 tabular fields in {raw_hits_path} line {line_number}."
+                )
+            query_index = _parse_indexed_id(fields[0], raw_hits_path, line_number)
+            subject_index = _parse_indexed_id(fields[1], raw_hits_path, line_number)
+            if query_index == subject_index:
+                continue
+            if query_index not in genome_by_protein_index or subject_index not in genome_by_protein_index:
+                raise HitFormatError(
+                    f"Unknown protein index in {raw_hits_path} line {line_number}: {query_index}, {subject_index}"
+                )
+            identity = float(fields[2])
+            alignment_length = float(fields[3])
+            query_length = float(fields[4])
+            subject_length = float(fields[5])
+            evalue = float(fields[6])
+            bitscore = float(fields[7])
+            coverage = compute_coverage(alignment_length, query_length, subject_length)
+            if identity < min_identity or coverage < min_coverage or evalue > max_evalue:
+                continue
+            hits.append(
+                AlignmentHit(
+                    query_protein_index=query_index,
+                    subject_protein_index=subject_index,
+                    query_genome_index=genome_by_protein_index[query_index],
+                    subject_genome_index=genome_by_protein_index[subject_index],
+                    identity=identity,
+                    coverage=coverage,
+                    evalue=evalue,
+                    bitscore=bitscore,
+                    weight=compute_weight(identity, bitscore, evalue, weighting),
+                )
+            )
+    return hits
+
+
+def write_hits(path: Path, hits: Iterable[AlignmentHit]) -> None:
+    write_tsv(
+        path,
+        [
+            "query_protein_index",
+            "subject_protein_index",
+            "query_genome_index",
+            "subject_genome_index",
+            "identity",
+            "coverage",
+            "evalue",
+            "bitscore",
+            "weight",
+        ],
+        (
+            [
+                hit.query_protein_index,
+                hit.subject_protein_index,
+                hit.query_genome_index,
+                hit.subject_genome_index,
+                f"{hit.identity:.6g}",
+                f"{hit.coverage:.6g}",
+                f"{hit.evalue:.6g}",
+                f"{hit.bitscore:.6g}",
+                f"{hit.weight:.6g}",
+            ]
+            for hit in hits
+        ),
+    )
+
+
+def read_hits(path: Path) -> list[AlignmentHit]:
+    hits: list[AlignmentHit] = []
+    with path.open("r", encoding="utf-8") as handle:
+        header = handle.readline().rstrip("\n").split("\t")
+        required = [
+            "query_protein_index",
+            "subject_protein_index",
+            "query_genome_index",
+            "subject_genome_index",
+            "identity",
+            "coverage",
+            "evalue",
+            "bitscore",
+            "weight",
+        ]
+        missing = [field for field in required if field not in header]
+        if missing:
+            raise HitFormatError(f"Missing fields in {path}: {', '.join(missing)}")
+        index = {field: header.index(field) for field in required}
+        for raw_line in handle:
+            fields = raw_line.rstrip("\n").split("\t")
+            if len(fields) < len(header):
+                continue
+            hits.append(
+                AlignmentHit(
+                    query_protein_index=int(fields[index["query_protein_index"]]),
+                    subject_protein_index=int(fields[index["subject_protein_index"]]),
+                    query_genome_index=int(fields[index["query_genome_index"]]),
+                    subject_genome_index=int(fields[index["subject_genome_index"]]),
+                    identity=float(fields[index["identity"]]),
+                    coverage=float(fields[index["coverage"]]),
+                    evalue=float(fields[index["evalue"]]),
+                    bitscore=float(fields[index["bitscore"]]),
+                    weight=float(fields[index["weight"]]),
+                )
+            )
+    return hits
+
+
+def _parse_indexed_id(raw_id: str, path: Path, line_number: int) -> int:
+    token = raw_id.split("|", 1)[0]
+    try:
+        return int(token)
+    except ValueError as exc:
+        raise HitFormatError(
+            f"Expected indexed FASTA ID like '123|protein_id' in {path} line {line_number}, got '{raw_id}'."
+        ) from exc

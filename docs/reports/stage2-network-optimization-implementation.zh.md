@@ -1,0 +1,309 @@
+# 第二部分实现报告：网络优化
+
+## 当前调用方式
+
+第二部分现在不要求用户单独传入第一部分的各个输出路径。总流程会自动连接：
+
+```text
+python -m nwnet run --input-dir <fasta_dir> --output-dir <output_dir>
+```
+
+内部连接关系为：
+
+```text
+output/initial_network/initial_protein_network.tsv
+output/mappings/proteins.tsv
+output/mappings/protein_sequences.faa
+        |
+        v
+output/network_optimization/optimized_network.tsv
+```
+
+## 第二部分功能
+
+第二部分完成以下工作：
+
+1. 读取第一部分生成的初始蛋白相似性网络。
+2. 合并无向重复边，保留最大权重。
+3. 按 `RBH / cutoff / global-best-hit` 生成基础网络。
+4. 划分 connected components。
+5. 跳过过小 CC，并按 weighted degree 分层挑选代表序列。
+6. 使用代表序列做跨 CC 补边。
+7. 构建 CC meta-graph。
+8. 跳过最大的若干 meta-components，对代表序列直接连接支持的 CC pair 做 all-to-all 补边。
+9. 使用 Jaccard 对最终边权进行结构修饰。
+10. 输出第三部分 MCL 使用的优化网络。
+
+最终输出：
+
+```text
+output/network_optimization/optimized_network.tsv
+```
+
+字段：
+
+```text
+source_protein_index	target_protein_index	final_weight
+```
+
+## 屏幕输出
+
+第二部分运行时会打印关键进度信息，包括：
+
+- 读取的 `proteins.tsv` 和初始网络路径。
+- 蛋白记录数、初始边数、无向去重后的边数。
+- 基础网络处理方法：`RBH / cutoff / global-best-hit`。
+- 基础网络边数和 connected component 数量。
+- CC 划分细分耗时：BFS connected components、CC edge counts、connected component metrics 写出。
+- 选出的代表序列数量，是否执行代表序列比对。
+- 代表序列跨 CC 补边数量。
+- meta-component 数量、被跳过的 meta-component 数量。
+- 跨 CC all-to-all 任务总数、待运行任务数、CPU 自动调度结果。
+- 跨 CC all-to-all 进度条，例如 `[2026-07-10 21:35:12] Cross-CC all-to-all: [######------------------------] 10/50 ( 20.0%)`。
+- Jaccard 更新后的优化网络边数和输出路径。
+
+以上屏幕输出会同步追加保存到总输出目录下的 `nwnet.log`。
+
+## 网络处理方法
+
+基础网络方法：
+
+```text
+--network-method rbh
+--network-method cutoff
+--network-method global-best-hit
+```
+
+默认：
+
+```text
+rbh
+```
+
+RBH 规则：
+
+- 每个蛋白对每个目标基因组分别找 best hit。
+- 并列最高 `weight` 的 hits 全部保留。
+- 双向都在对方 best hit 集合中时保留该边。
+
+Global best hit：
+
+1. 先运行 RBH。
+2. 使用 RBH 边中的最低 `weight` 作为全局阈值。
+3. 保留所有 `weight >= global_threshold` 的边。
+
+## 代表序列与补边
+
+## Connected Components 划分
+
+基础网络的 connected components 使用邻接表 BFS 完成：
+
+```text
+build adjacency -> BFS/queue traversal -> sort components
+```
+
+时间复杂度接近：
+
+```text
+O(V + E)
+```
+
+其中 `V` 是蛋白节点数，`E` 是基础网络边数。
+
+之前较慢的主要原因不是 BFS 本身，而是 CC 边数统计曾经对每个 CC 都重新扫描全部边，复杂度接近：
+
+```text
+O(CC_count * E)
+```
+
+现在已经改为：
+
+```text
+建立 protein_index -> cc_id 映射
+只遍历一次边表统计每个 CC 的 edge_count
+```
+
+因此 CC 边数统计变为接近：
+
+```text
+O(V + E)
+```
+
+屏幕日志会分别输出：
+
+```text
+BFS connected components found: <count> in <time>
+CC edge counts computed in <time>
+Wrote connected component metrics in <time>
+```
+
+默认跳过：
+
+```text
+CC size < 5
+```
+
+每个 CC 的代表序列数量：
+
+```text
+ceil(sqrt(CC_size))
+```
+
+并限制在：
+
+```text
+1 到 5
+```
+
+代表序列来自第一部分保留的：
+
+```text
+output/mappings/protein_sequences.faa
+```
+
+代表序列 FASTA header：
+
+```text
+>protein_index|protein_id
+```
+
+代表序列补边与跨 CC all-to-all 都复用统一比对模块：
+
+```text
+nwnet/alignment/
+```
+
+跨 CC all-to-all 的任务生成规则已经改为 direct 模式：
+
+```text
+只对代表序列比对中已经直接连接的 CC pair 进行 all-to-all
+```
+
+不再对同一个 meta-component 内所有 CC 两两展开，因此可以显著减少 CC-pair 任务数。
+
+跨 CC all-to-all 的 CPU 调度固定为：
+
+```text
+threads_per_job = 1
+parallel_jobs = min(--cpus, pending_job_count)
+```
+
+这样每个蛋白比对任务只占 1 核，通过增加并行任务数利用总 CPU。
+
+为了减少重复 IO 和建库开销，第二部分会缓存：
+
+```text
+output/network_optimization/cc_fastas/
+output/network_optimization/cc_databases/diamond/
+```
+
+- `cc_fastas/`：每个参与补边的 CC 只提取并写出一次 FASTA。
+- `cc_databases/diamond/`：使用 DIAMOND 时，每个作为 subject 的 CC 只建一次数据库，并被多个 CC-pair job 复用。
+
+## Jaccard 权重优化
+
+公式：
+
+```text
+jaccard(u,v) = |N(u) ∩ N(v)| / |N(u) ∪ N(v)|
+final_weight = base_weight * (1 + jaccard)
+```
+
+不进行归一化，因此 `final_weight` 可以大于 1。
+
+## 第二部分输出
+
+```text
+output/network_optimization/
+  optimized_network.tsv
+  representatives.faa
+  representatives.tsv
+  representative_hits.tsv
+  representative_alignment/
+  cc_pair_alignments/
+    cc_12__cc_45/
+      hits.tsv
+      status.json
+  cc_fastas/
+    cc_12.faa
+  cc_databases/
+    diamond/
+      cc_45.dmnd
+  metrics/
+    connected_components.tsv
+    meta_components.tsv
+    network_optimization_metrics.json
+```
+
+## 参数来源
+
+所有参数统一位于：
+
+```text
+nwnet/parameters.py
+```
+
+第二部分使用的参数由总流程参数派生，包括：
+
+```text
+--network-method
+--min-weight
+--min-cc-size-for-representatives
+--max-representatives
+--skip-largest-meta-components
+--max-meta-component-protein-count
+--align-method
+--cpus
+--min-identity
+--min-coverage
+--max-evalue
+--weighting
+--force
+```
+
+## 文件结构
+
+四个部分的总文件结构单独保存在：
+
+```text
+docs/reports/project-file-structure.zh.md
+```
+
+本节只列出第二部分需要关注的局部结构。
+
+```text
+nwnet/
+  parameters.py          全流程统一参数定义
+  pipeline.py            总流程：第一部分 -> 第二部分
+  cli.py                 命令行入口
+
+  network_optimization/
+    pipeline.py          第二部分主流程
+    graph_io.py          网络与映射表读写
+    base_filters.py      去重、RBH、cutoff、global-best-hit
+    graph_utils.py       CC、weighted degree、Jaccard
+    representatives.py   代表序列选择
+    sequences.py         按 protein_index 提取序列
+    meta_graph.py        CC meta-graph
+    jobs.py              跨 CC all-to-all 断点续接状态
+```
+
+## 测试结果
+
+已运行：
+
+```text
+python -m unittest discover -s tests -v
+```
+
+结果：
+
+```text
+Ran 21 tests
+OK
+```
+
+第二部分新增测试覆盖：
+
+- Cross-CC all-to-all 只生成代表序列直接支持的 CC pair。
+- 不再将同一个 meta-component 内所有 CC 两两展开。

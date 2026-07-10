@@ -1,0 +1,103 @@
+from __future__ import annotations
+
+import importlib
+from collections import deque
+
+from .graph_io import MclEdge
+
+
+class IgraphUnavailableError(RuntimeError):
+    pass
+
+
+def require_igraph():
+    try:
+        return importlib.import_module("igraph")
+    except ModuleNotFoundError as exc:
+        raise IgraphUnavailableError("Python package 'igraph' is required for Louvain modularity analysis.") from exc
+
+
+def build_adjacency(edges: list[MclEdge]) -> dict[int, dict[int, float]]:
+    adjacency: dict[int, dict[int, float]] = {}
+    for edge in edges:
+        adjacency.setdefault(edge.source, {})[edge.target] = edge.weight
+        adjacency.setdefault(edge.target, {})[edge.source] = edge.weight
+    return adjacency
+
+
+def connected_components(edges: list[MclEdge]) -> list[set[int]]:
+    adjacency = build_adjacency(edges)
+    remaining = set(adjacency)
+    components: list[set[int]] = []
+    while remaining:
+        start = min(remaining)
+        remaining.remove(start)
+        component = {start}
+        queue = deque([start])
+        while queue:
+            node = queue.popleft()
+            for neighbor in adjacency[node]:
+                if neighbor in remaining:
+                    remaining.remove(neighbor)
+                    component.add(neighbor)
+                    queue.append(neighbor)
+        components.append(component)
+    components.sort(key=lambda item: (-len(item), min(item)))
+    return components
+
+
+def subgraph_edges(edges: list[MclEdge], nodes: set[int]) -> list[MclEdge]:
+    return [edge for edge in edges if edge.source in nodes and edge.target in nodes]
+
+
+def density(node_count: int, edge_count: int) -> float:
+    if node_count < 2:
+        return 0.0
+    return (2.0 * edge_count) / (node_count * (node_count - 1))
+
+
+def louvain_communities(edges: list[MclEdge], nodes: set[int]) -> list[set[int]]:
+    if not nodes:
+        return []
+    graph, ordered_nodes = _build_igraph(edges, nodes)
+    if graph.ecount() == 0:
+        return [{node} for node in sorted(nodes)]
+    weights = graph.es["weight"]
+    clustering = graph.community_multilevel(weights=weights)
+    communities = [{ordered_nodes[index] for index in cluster} for cluster in clustering]
+    communities.sort(key=lambda item: min(item))
+    return communities
+
+
+def modularity(edges: list[MclEdge], communities: list[set[int]]) -> float:
+    nodes = set().union(*communities) if communities else set()
+    if not edges or not nodes:
+        return 0.0
+    graph, ordered_nodes = _build_igraph(edges, nodes)
+    if graph.ecount() == 0:
+        return 0.0
+    node_to_index = {node: index for index, node in enumerate(ordered_nodes)}
+    membership = [0] * len(ordered_nodes)
+    for community_index, community in enumerate(communities):
+        for node in community:
+            membership[node_to_index[node]] = community_index
+    return float(graph.modularity(membership, weights=graph.es["weight"]))
+
+
+def _build_igraph(edges: list[MclEdge], nodes: set[int]):
+    igraph = require_igraph()
+    ordered_nodes = sorted(nodes)
+    node_to_index = {node: index for index, node in enumerate(ordered_nodes)}
+    graph_edges = [
+        (node_to_index[edge.source], node_to_index[edge.target])
+        for edge in edges
+        if edge.source in node_to_index and edge.target in node_to_index
+    ]
+    graph = igraph.Graph(n=len(ordered_nodes), edges=graph_edges, directed=False)
+    if graph_edges:
+        graph.es["weight"] = [
+            edge.weight
+            for edge in edges
+            if edge.source in node_to_index and edge.target in node_to_index
+        ]
+    return graph, ordered_nodes

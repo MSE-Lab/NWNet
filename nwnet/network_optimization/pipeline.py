@@ -1,0 +1,395 @@
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+from time import perf_counter
+
+from nwnet.alignment import get_backend
+from nwnet.alignment.hits import parse_indexed_backend_hits, read_hits, write_hits
+from nwnet.core.io_utils import atomic_replace, ensure_dir, write_json, write_tsv
+from nwnet.core.progress import log, progress_bar, stage
+from nwnet.core.scheduler import choose_cpu_layout
+
+from .base_filters import apply_base_filter, deduplicate_undirected_edges
+from .graph_io import EdgeRecord, ProteinInfo, read_initial_network, read_proteins, write_edge_details, write_optimized_network
+from .graph_utils import connected_components, jaccard_update
+from .jobs import CcPairJob, is_job_complete, write_done_status, write_failed_status
+from .meta_graph import MetaComponentInfo, bridge_edges_between_components, cc_lookup, direct_cc_pair_jobs, meta_components
+from nwnet.parameters import NetworkOptimizationParameters
+from .representatives import (
+    ConnectedComponentInfo,
+    component_infos,
+    select_representatives,
+    write_connected_components,
+    write_representative_fasta,
+    write_representatives,
+)
+from .sequences import extract_sequences, write_indexed_fasta
+
+
+def run_pipeline(parameters: NetworkOptimizationParameters) -> dict[str, object]:
+    stage("Stage 2: network optimization")
+    log(f"Reading proteins: {parameters.proteins_tsv}")
+    proteins = read_proteins(parameters.proteins_tsv)
+    log(f"Protein records: {len(proteins)}")
+    log(f"Reading initial network: {parameters.input_network}")
+    initial_edges = read_initial_network(parameters.input_network)
+    log(f"Initial edges: {len(initial_edges)}")
+    deduplicated = deduplicate_undirected_edges(initial_edges)
+    log(f"Deduplicated undirected edges: {len(deduplicated)}")
+    log(f"Base network method: {parameters.network_method}")
+    base_edges = apply_base_filter(deduplicated, proteins, parameters.network_method, parameters.min_weight)
+    log(f"Base network edges: {len(base_edges)}")
+
+    output_dir = parameters.output_dir
+    metrics_dir = output_dir / "metrics"
+    ensure_dir(metrics_dir)
+    ensure_dir(output_dir / "cc_pair_alignments")
+
+    started = perf_counter()
+    component_sets = connected_components(base_edges)
+    log(f"BFS connected components found: {len(component_sets)} in {format_elapsed(perf_counter() - started)}")
+    started = perf_counter()
+    components = component_infos(component_sets, base_edges)
+    log(f"CC edge counts computed in {format_elapsed(perf_counter() - started)}")
+    started = perf_counter()
+    write_connected_components(metrics_dir / "connected_components.tsv", components)
+    log(f"Wrote connected component metrics in {format_elapsed(perf_counter() - started)}")
+    log(f"Base connected components: {len(components)}")
+
+    representatives = select_representatives(
+        components,
+        base_edges,
+        min_cc_size=parameters.min_cc_size_for_representatives,
+        min_representatives=parameters.min_representatives,
+        max_representatives=parameters.max_representatives,
+    )
+    write_representatives(output_dir / "representatives.tsv", representatives, proteins)
+    log(f"Selected representatives: {len(representatives)}")
+    if representatives:
+        write_representative_fasta(output_dir / "representatives.faa", parameters.sequence_fasta, representatives, proteins)
+        log(f"Wrote representatives FASTA: {output_dir / 'representatives.faa'}")
+
+    protein_to_cc = cc_lookup(components)
+    representative_edges = run_representative_alignment(parameters, representatives, proteins, protein_to_cc)
+    write_edge_details(output_dir / "representative_hits.tsv", representative_edges)
+    log(f"Representative bridge edges: {len(representative_edges)}")
+
+    meta_bridge_edges = bridge_edges_between_components(representative_edges, protein_to_cc)
+    meta_info = meta_components(
+        components,
+        meta_bridge_edges,
+        parameters.skip_largest_meta_components,
+        parameters.max_meta_component_protein_count,
+    )
+    write_meta_components(metrics_dir / "meta_components.tsv", meta_info)
+    log(f"Meta-components: {len(meta_info)}")
+    log(f"Skipped meta-components: {sum(1 for info in meta_info if info.skipped)}")
+
+    cc_jobs = [CcPairJob(meta_id, left, right) for meta_id, left, right in direct_cc_pair_jobs(meta_info, meta_bridge_edges, protein_to_cc)]
+    log(f"Cross-CC all-to-all jobs: {len(cc_jobs)}")
+    cc_pair_edges = run_cc_pair_jobs(parameters, cc_jobs, components, proteins)
+    log(f"Cross-CC added edges: {len(cc_pair_edges)}")
+
+    combined_edges = deduplicate_undirected_edges(base_edges + representative_edges + cc_pair_edges)
+    optimized_edges = jaccard_update(combined_edges)
+    write_optimized_network(output_dir / "optimized_network.tsv", optimized_edges)
+    log(f"Optimized edges after Jaccard update: {len(optimized_edges)}")
+    log(f"Wrote optimized network: {output_dir / 'optimized_network.tsv'}")
+    write_metrics(
+        metrics_dir / "network_optimization_metrics.json",
+        parameters,
+        initial_edges,
+        deduplicated,
+        base_edges,
+        components,
+        representatives,
+        representative_edges,
+        meta_info,
+        cc_jobs,
+        cc_pair_edges,
+        optimized_edges,
+    )
+
+    return {
+        "input_edge_count": len(initial_edges),
+        "deduplicated_edge_count": len(deduplicated),
+        "base_edge_count": len(base_edges),
+        "base_cc_count": len(components),
+        "representative_count": len(representatives),
+        "representative_edge_count": len(representative_edges),
+        "meta_component_count": len(meta_info),
+        "cc_pair_job_count": len(cc_jobs),
+        "cc_pair_edge_count": len(cc_pair_edges),
+        "optimized_edge_count": len(optimized_edges),
+    }
+
+
+def run_representative_alignment(
+    parameters: NetworkOptimizationParameters,
+    representatives,
+    proteins: dict[int, ProteinInfo],
+    protein_to_cc: dict[int, int],
+) -> list[EdgeRecord]:
+    if len(representatives) < 2:
+        log("Representative alignment skipped: fewer than 2 representatives")
+        return []
+    backend = get_backend(parameters.align_method)
+    backend.check_available()
+    log(f"Running representative alignment with {len(representatives)} representatives")
+    raw_hits = backend.search(
+        parameters.output_dir / "representatives.faa",
+        parameters.output_dir / "representatives.faa",
+        parameters.output_dir / "representative_alignment",
+        threads=1,
+        evalue=parameters.max_evalue,
+    )
+    genome_by_index = {index: protein.genome_index for index, protein in proteins.items()}
+    hits = parse_indexed_backend_hits(
+        raw_hits,
+        genome_by_index,
+        parameters.min_identity,
+        parameters.min_coverage,
+        parameters.max_evalue,
+        parameters.weighting,
+    )
+    edges: list[EdgeRecord] = []
+    for hit in hits:
+        if protein_to_cc[hit.query_protein_index] == protein_to_cc[hit.subject_protein_index]:
+            continue
+        edges.append(
+            EdgeRecord(
+                hit.query_protein_index,
+                hit.subject_protein_index,
+                hit.weight,
+                hit.identity,
+                hit.coverage,
+                hit.evalue,
+                hit.bitscore,
+            )
+        )
+    deduplicated = deduplicate_undirected_edges(edges)
+    log(f"Representative alignment retained cross-CC edges: {len(deduplicated)}")
+    return deduplicated
+
+
+def run_cc_pair_jobs(
+    parameters: NetworkOptimizationParameters,
+    jobs: list[CcPairJob],
+    components: list[ConnectedComponentInfo],
+    proteins: dict[int, ProteinInfo],
+) -> list[EdgeRecord]:
+    if not jobs:
+        return []
+    pending = [job for job in jobs if parameters.force or not is_job_complete(parameters.output_dir / "cc_pair_alignments" / job.job_id)]
+    layout = choose_cpu_layout(parameters.cpus, len(pending), max_threads_per_job=1)
+    log(f"Cross-CC all-to-all pending jobs: {len(pending)}/{len(jobs)}")
+    log(f"Cross-CC CPU layout: parallel_jobs={layout.parallel_jobs}, threads_per_job={layout.threads_per_job}, used_cpus={layout.used_cpus}")
+    if pending:
+        backend = get_backend(parameters.align_method)
+        backend.check_available()
+        component_by_id = {component.cc_id: component for component in components}
+        cc_fastas = prepare_cc_fastas(parameters, pending, component_by_id, proteins)
+        cc_databases = prepare_cc_databases(parameters, backend, pending, cc_fastas)
+        with ThreadPoolExecutor(max_workers=layout.parallel_jobs) as executor:
+            futures = [
+                executor.submit(run_one_cc_pair_job, parameters, job, backend, cc_fastas, cc_databases, proteins, layout.threads_per_job)
+                for job in pending
+            ]
+            completed = 0
+            total = len(futures)
+            for future in as_completed(futures):
+                future.result()
+                completed += 1
+                progress_bar("Cross-CC all-to-all", completed, total)
+    else:
+        log("No pending cross-CC all-to-all jobs; completed jobs are reused")
+
+    edges: list[EdgeRecord] = []
+    for job in jobs:
+        job_dir = parameters.output_dir / "cc_pair_alignments" / job.job_id
+        if not is_job_complete(job_dir):
+            continue
+        for hit in read_hits(job_dir / "hits.tsv"):
+            edges.append(
+                EdgeRecord(
+                    hit.query_protein_index,
+                    hit.subject_protein_index,
+                    hit.weight,
+                    hit.identity,
+                    hit.coverage,
+                    hit.evalue,
+                    hit.bitscore,
+                )
+            )
+    return deduplicate_undirected_edges(edges)
+
+
+def prepare_cc_fastas(
+    parameters: NetworkOptimizationParameters,
+    jobs: list[CcPairJob],
+    component_by_id: dict[int, ConnectedComponentInfo],
+    proteins: dict[int, ProteinInfo],
+) -> dict[int, Path]:
+    cc_ids = sorted({job.left_cc_id for job in jobs} | {job.right_cc_id for job in jobs})
+    fasta_dir = parameters.output_dir / "cc_fastas"
+    ensure_dir(fasta_dir)
+    fasta_by_cc = {cc_id: fasta_dir / f"cc_{cc_id}.faa" for cc_id in cc_ids}
+    missing_cc_ids = [
+        cc_id
+        for cc_id in cc_ids
+        if parameters.force or not fasta_by_cc[cc_id].exists()
+    ]
+    if not missing_cc_ids:
+        log(f"Reusing cached CC FASTA files: {len(cc_ids)}")
+        return fasta_by_cc
+
+    needed: set[int] = set()
+    for cc_id in missing_cc_ids:
+        needed.update(component_by_id[cc_id].nodes)
+    log(f"Preparing cached CC FASTA files: missing={len(missing_cc_ids)}, total={len(cc_ids)}, proteins={len(needed)}")
+    sequences = extract_sequences(parameters.sequence_fasta, needed)
+    for completed, cc_id in enumerate(missing_cc_ids, start=1):
+        nodes = sorted(component_by_id[cc_id].nodes)
+        write_indexed_fasta(fasta_by_cc[cc_id], nodes, proteins, sequences)
+        progress_bar("Prepare CC FASTA", completed, len(missing_cc_ids))
+    return fasta_by_cc
+
+
+def prepare_cc_databases(
+    parameters: NetworkOptimizationParameters,
+    backend,
+    jobs: list[CcPairJob],
+    cc_fastas: dict[int, Path],
+) -> dict[int, Path]:
+    if backend.name != "diamond" or not hasattr(backend, "make_database"):
+        return {}
+    subject_cc_ids = sorted({job.right_cc_id for job in jobs})
+    db_dir = parameters.output_dir / "cc_databases" / "diamond"
+    ensure_dir(db_dir)
+    db_by_cc = {cc_id: db_dir / f"cc_{cc_id}" for cc_id in subject_cc_ids}
+    missing = [
+        cc_id
+        for cc_id in subject_cc_ids
+        if parameters.force or not db_by_cc[cc_id].with_suffix(".dmnd").exists()
+    ]
+    if not missing:
+        log(f"Reusing cached DIAMOND CC databases: {len(subject_cc_ids)}")
+        return db_by_cc
+    log(f"Preparing cached DIAMOND CC databases: missing={len(missing)}, total={len(subject_cc_ids)}")
+    for completed, cc_id in enumerate(missing, start=1):
+        backend.make_database(cc_fastas[cc_id], db_by_cc[cc_id])
+        progress_bar("Prepare DIAMOND CC DB", completed, len(missing))
+    return db_by_cc
+
+
+def run_one_cc_pair_job(
+    parameters: NetworkOptimizationParameters,
+    job: CcPairJob,
+    backend,
+    cc_fastas: dict[int, Path],
+    cc_databases: dict[int, Path],
+    proteins: dict[int, ProteinInfo],
+    threads: int,
+) -> None:
+    job_dir = parameters.output_dir / "cc_pair_alignments" / job.job_id
+    ensure_dir(job_dir)
+    left_fasta = cc_fastas[job.left_cc_id]
+    right_fasta = cc_fastas[job.right_cc_id]
+
+    try:
+        raw_hits_path = job_dir / "raw_hits.tsv"
+        if job.right_cc_id in cc_databases and hasattr(backend, "search_database"):
+            raw_hits = backend.search_database(
+                left_fasta,
+                cc_databases[job.right_cc_id],
+                raw_hits_path,
+                threads=threads,
+                evalue=parameters.max_evalue,
+            )
+        else:
+            raw_hits = backend.search(left_fasta, right_fasta, job_dir, threads=threads, evalue=parameters.max_evalue)
+        genome_by_index = {index: protein.genome_index for index, protein in proteins.items()}
+        hits = parse_indexed_backend_hits(
+            raw_hits,
+            genome_by_index,
+            parameters.min_identity,
+            parameters.min_coverage,
+            parameters.max_evalue,
+            parameters.weighting,
+        )
+        tmp_hits = job_dir / "hits.tmp.tsv"
+        write_hits(tmp_hits, hits)
+        atomic_replace(tmp_hits, job_dir / "hits.tsv")
+        write_done_status(job_dir, job, parameters.align_method, len(hits))
+    except Exception as exc:
+        write_failed_status(job_dir, job, parameters.align_method, str(exc))
+        raise
+
+
+def write_meta_components(path: Path, meta_info: list[MetaComponentInfo]) -> None:
+    write_tsv(
+        path,
+        ["meta_component_id", "cc_count", "protein_count", "representative_edge_count", "skipped", "skip_reason"],
+        (
+            [
+                info.meta_component_id,
+                len(info.cc_ids),
+                info.protein_count,
+                info.representative_edge_count,
+                str(info.skipped).lower(),
+                info.skip_reason,
+            ]
+            for info in meta_info
+        ),
+    )
+
+
+def write_metrics(
+    path: Path,
+    parameters: NetworkOptimizationParameters,
+    initial_edges: list[EdgeRecord],
+    deduplicated: list[EdgeRecord],
+    base_edges: list[EdgeRecord],
+    components: list[ConnectedComponentInfo],
+    representatives,
+    representative_edges: list[EdgeRecord],
+    meta_info: list[MetaComponentInfo],
+    cc_jobs: list[CcPairJob],
+    cc_pair_edges: list[EdgeRecord],
+    optimized_edges: list[EdgeRecord],
+) -> None:
+    write_json(
+        path,
+        {
+            "network_method": parameters.network_method,
+            "input_edge_count": len(initial_edges),
+            "deduplicated_edge_count": len(deduplicated),
+            "base_edge_count": len(base_edges),
+            "base_cc_count": len(components),
+            "skipped_small_cc_count": sum(
+                1 for component in components if len(component.nodes) < parameters.min_cc_size_for_representatives
+            ),
+            "representative_count": len(representatives),
+            "representative_edge_count": len(representative_edges),
+            "meta_component_count": len(meta_info),
+            "skipped_meta_component_count": sum(1 for info in meta_info if info.skipped),
+            "cc_pair_job_count": len(cc_jobs),
+            "cc_pair_added_edge_count": len(cc_pair_edges),
+            "optimized_edge_count": len(optimized_edges),
+            "optimized_weight_min": min((edge.weight for edge in optimized_edges), default=0.0),
+            "optimized_weight_max": max((edge.weight for edge in optimized_edges), default=0.0),
+        },
+    )
+
+
+def format_elapsed(seconds: float) -> str:
+    seconds = max(0.0, seconds)
+    hours, remainder = divmod(int(seconds), 3600)
+    minutes, whole_seconds = divmod(remainder, 60)
+    milliseconds = int((seconds - int(seconds)) * 1000)
+    if hours:
+        return f"{hours}h {minutes}m {whole_seconds}.{milliseconds:03d}s"
+    if minutes:
+        return f"{minutes}m {whole_seconds}.{milliseconds:03d}s"
+    return f"{whole_seconds}.{milliseconds:03d}s"
