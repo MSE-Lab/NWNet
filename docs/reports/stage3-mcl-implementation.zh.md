@@ -62,7 +62,7 @@ igraph>=0.11
 - MCL 输入边数和 MCL 模式。
 - Global MCL 的 inflation、cluster 数和输出路径。
 - Adaptive MCL 的 connected component 数量和小 CC 阈值。
-- CC 决策分析进度条，例如 `[2026-07-10 21:35:12] Adaptive CC analysis: [##########--------------------] 1000/3000 ( 33.3%)`。
+- 大 CC Louvain 决策分析进度条，例如 `[2026-07-10 21:35:12] Adaptive large CC analysis: [##########--------------------] 1000/4809 ( 20.8%)`。
 - CC 决策汇总数量：`skip_small / default_inflation / adaptive_inflation`。
 - adaptive MCL 需要外部 MCL 的任务数、待运行任务数和并行任务数。
 - adaptive MCL job 进度条，例如 `[2026-07-10 21:35:12] Adaptive MCL: [#####-------------------------] 5/30 ( 16.7%)`。
@@ -115,6 +115,15 @@ CC size < 10
 
 的小 CC 不运行 MCL，直接作为一个 cluster。
 
+程序会先把所有 CC 分成两类：
+
+```text
+small CC: size < --min-cc-size-for-adaptive-mcl
+large CC: size >= --min-cc-size-for-adaptive-mcl
+```
+
+小 CC 会直接生成 `skip_small_cc` 决策，不进入 Louvain 分析队列。因此屏幕上的 `Adaptive large CC analysis` 进度条总数只统计大 CC 数量，而不是全部 CC 数量。
+
 大 CC 会先计算：
 
 - 无权 density
@@ -134,6 +143,22 @@ Q < 0.3
 ```
 
 否则使用 adaptive inflation。
+
+为了减少重复扫描，程序会先一次性建立每个 CC 的边列表：
+
+```text
+component_edge_lists(edges, components)
+```
+
+后续每个 CC 直接复用自己的边列表，不再对每个 CC 反复扫描整个优化网络。
+
+大 CC 的 Louvain 决策会按 `--cpus` 并行执行：
+
+```text
+parallel_jobs = min(--cpus, large_cc_count)
+```
+
+如果 `--cpus` 小于 1，则至少使用 1 个 worker。
 
 ## Adaptive Inflation
 

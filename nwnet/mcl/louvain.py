@@ -30,7 +30,7 @@ def connected_components(edges: list[MclEdge]) -> list[set[int]]:
     remaining = set(adjacency)
     components: list[set[int]] = []
     while remaining:
-        start = min(remaining)
+        start = next(iter(remaining))
         remaining.remove(start)
         component = {start}
         queue = deque([start])
@@ -48,6 +48,19 @@ def connected_components(edges: list[MclEdge]) -> list[set[int]]:
 
 def subgraph_edges(edges: list[MclEdge], nodes: set[int]) -> list[MclEdge]:
     return [edge for edge in edges if edge.source in nodes and edge.target in nodes]
+
+
+def component_edge_lists(edges: list[MclEdge], components: list[set[int]]) -> list[list[MclEdge]]:
+    component_by_node: dict[int, int] = {}
+    for cc_id, component in enumerate(components):
+        for node in component:
+            component_by_node[node] = cc_id
+    grouped: list[list[MclEdge]] = [[] for _component in components]
+    for edge in edges:
+        source_cc = component_by_node.get(edge.source)
+        if source_cc is not None and source_cc == component_by_node.get(edge.target):
+            grouped[source_cc].append(edge)
+    return grouped
 
 
 def density(node_count: int, edge_count: int) -> float:

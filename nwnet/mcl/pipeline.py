@@ -10,7 +10,7 @@ from nwnet.parameters import MclParameters
 from .adaptive import CcMclDecision, decide_cc_action
 from .graph_io import MclEdge, nodes_from_edges, read_clusters, read_optimized_network, write_clusters
 from .jobs import is_job_complete, write_done_status, write_failed_status
-from .louvain import connected_components, require_igraph, subgraph_edges
+from .louvain import component_edge_lists, connected_components, density, require_igraph
 from .mcl_runner import check_mcl_available, run_mcl
 
 
@@ -70,27 +70,47 @@ def run_adaptive_pipeline(parameters: MclParameters, edges: list[MclEdge]) -> di
     if large_cc_count:
         log(f"Large CCs requiring Louvain analysis: {large_cc_count}")
         require_igraph()
-    decisions: list[CcMclDecision] = []
+    cc_edges_by_id = component_edge_lists(edges, components)
+    decisions_by_cc: dict[int, CcMclDecision] = {}
     clusters: list[list[int]] = []
     runnable: list[tuple[CcMclDecision, list[MclEdge]]] = []
+    large_jobs: list[tuple[int, set[int], list[MclEdge]]] = []
     for cc_id, component in enumerate(components):
-        cc_edges = subgraph_edges(edges, component)
-        decision = decide_cc_action(
-            cc_id,
-            component,
-            cc_edges,
-            parameters.min_cc_size_for_adaptive_mcl,
-            parameters.modularity_threshold,
-            parameters.inflation,
-            parameters.inflation_min,
-            parameters.inflation_max,
-        )
-        decisions.append(decision)
-        if decision.mcl_action == "skip_small_cc":
+        cc_edges = cc_edges_by_id[cc_id]
+        if len(component) < parameters.min_cc_size_for_adaptive_mcl:
+            decisions_by_cc[cc_id] = CcMclDecision(
+                cc_id=cc_id,
+                nodes=set(component),
+                edge_count=len(cc_edges),
+                density=density(len(component), len(cc_edges)),
+                modularity=0.0,
+                community_count=1,
+                inflation=parameters.inflation,
+                mcl_action="skip_small_cc",
+            )
             clusters.append(sorted(component))
         else:
-            runnable.append((decision, cc_edges))
-        progress_bar("Adaptive CC analysis", cc_id + 1, len(components))
+            large_jobs.append((cc_id, component, cc_edges))
+
+    if large_jobs:
+        max_workers = min(max(1, parameters.cpus), len(large_jobs))
+        log(f"Running Louvain decisions: pending={len(large_jobs)}, parallel_jobs={max_workers}")
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            futures = [
+                executor.submit(decide_large_cc_action, parameters, cc_id, component, cc_edges)
+                for cc_id, component, cc_edges in large_jobs
+            ]
+            completed = 0
+            total = len(futures)
+            for future in as_completed(futures):
+                decision = future.result()
+                decisions_by_cc[decision.cc_id] = decision
+                if decision.mcl_action != "skip_small_cc":
+                    runnable.append((decision, cc_edges_by_id[decision.cc_id]))
+                completed += 1
+                progress_bar("Adaptive large CC analysis", completed, total)
+
+    decisions = [decisions_by_cc[cc_id] for cc_id in range(len(components))]
 
     log(f"Adaptive CC decisions: skip_small={sum(1 for decision in decisions if decision.mcl_action == 'skip_small_cc')}, default_inflation={sum(1 for decision in decisions if decision.mcl_action == 'default_inflation')}, adaptive_inflation={sum(1 for decision in decisions if decision.mcl_action == 'adaptive_inflation')}")
 
@@ -152,6 +172,24 @@ def run_adaptive_pipeline(parameters: MclParameters, edges: list[MclEdge]) -> di
         "adaptive_inflation_cc_count": sum(1 for decision in decisions if decision.mcl_action == "adaptive_inflation"),
         "cluster_count": len(clusters),
     }
+
+
+def decide_large_cc_action(
+    parameters: MclParameters,
+    cc_id: int,
+    component: set[int],
+    cc_edges: list[MclEdge],
+) -> CcMclDecision:
+    return decide_cc_action(
+        cc_id,
+        component,
+        cc_edges,
+        parameters.min_cc_size_for_adaptive_mcl,
+        parameters.modularity_threshold,
+        parameters.inflation,
+        parameters.inflation_min,
+        parameters.inflation_max,
+    )
 
 
 def run_one_adaptive_job(
