@@ -287,7 +287,7 @@ python -m unittest discover -s tests -v
 结果：
 
 ```text
-Ran 21 tests
+Ran 22 tests
 OK
 ```
 

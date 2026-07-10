@@ -37,7 +37,9 @@ python -m nwnet run --input-dir <fasta_dir> --output-dir <output_dir>
 
 以上屏幕输出会同步追加保存到总输出目录下的 `nwnet.log`。
 
-FASTA header 使用完整蛋白 ID：
+FASTA header 支持两类格式。
+
+第一类是原始设计中的基因组前缀格式：
 
 ```text
 >genome_id|local_protein_id optional description
@@ -57,6 +59,33 @@ GCA_002494365.2|ORF_00008
 
 这样可以避免不同基因组中本地 ORF 名称重复。
 
+第二类是 UniProt/通用 accession 格式：
+
+```text
+>sp|P14835|PSBH_SYNY3 Photosystem II reaction center protein H ...
+>tr|A0A000|EXAMPLE Unreviewed protein ...
+```
+
+这类 header 中的 `sp` / `tr` 不是基因组 ID，而是 UniProt 数据库来源。程序会使用 FASTA 文件名作为 `genome_id`，并生成唯一蛋白 ID：
+
+```text
+<file_stem>|<original_header_id>
+```
+
+例如文件名为：
+
+```text
+UP000000425_122586.fasta
+```
+
+则蛋白 ID 会变为：
+
+```text
+UP000000425_122586|sp|P14835|PSBH_SYNY3
+```
+
+这样可以兼容同一个文件中同时出现 `sp|...` 和 `tr|...`，也可以避免不同基因组文件中出现相同 accession 时发生重复。
+
 ## 输出文件
 
 第一部分输出位于总输出目录下：
@@ -67,6 +96,8 @@ output/
     genomes.tsv
     proteins.tsv
     protein_sequences.faa
+    genome_fastas/
+      0.faa
   genome_network/
     genome_edges.tsv
     genome_network_metrics.json
@@ -87,6 +118,8 @@ protein_index	protein_id	genome_index	genome_id	local_protein_id
 ```
 
 `protein_sequences.faa` 会保留，作为后续第二部分按 `protein_index` 提取代表序列的统一序列来源。
+
+`genome_fastas/` 中保存每个基因组的规范化 FASTA。第一部分实际比对时使用这些规范化 FASTA，保证外部比对工具输出的 query/subject ID 与内部 `protein_id` 完全一致。
 
 `initial_protein_network.tsv` 字段：
 
@@ -175,6 +208,6 @@ python -m unittest discover -s tests -v
 结果：
 
 ```text
-Ran 21 tests
+Ran 22 tests
 OK
 ```

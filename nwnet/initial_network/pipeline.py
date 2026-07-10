@@ -31,7 +31,7 @@ def run_pipeline(parameters: InitialNetworkParameters) -> dict[str, object]:
     genomes, proteins = build_records(fasta_files)
     log(f"Parsed genomes: {len(genomes)}")
     log(f"Parsed proteins: {len(proteins)}")
-    write_mappings(parameters.output_dir, genomes, proteins)
+    genomes = write_mappings(parameters.output_dir, genomes, proteins)
     log(f"Wrote mapping files: {parameters.output_dir / 'mappings'}")
 
     sw_result = build_newman_watts_strogatz(

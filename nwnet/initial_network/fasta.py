@@ -6,6 +6,7 @@ from typing import Iterable
 from nwnet.core.models import GenomeRecord, ProteinRecord
 
 FASTA_EXTENSIONS = {".faa", ".fa", ".fasta"}
+UNIPROT_DATABASE_PREFIXES = {"sp", "tr"}
 
 
 class FastaFormatError(ValueError):
@@ -68,6 +69,21 @@ def split_protein_id(protein_id: str) -> tuple[str, str]:
     return genome_id, local_protein_id
 
 
+def infer_genome_and_protein_ids(fasta_path: Path, raw_ids: list[str]) -> tuple[str, list[tuple[str, str]]]:
+    split_ids = [_split_optional(raw_id) for raw_id in raw_ids]
+    prefixes = {prefix for prefix, _local in split_ids if prefix}
+    use_header_genome = (
+        len(prefixes) == 1
+        and next(iter(prefixes)) not in UNIPROT_DATABASE_PREFIXES
+    )
+    if use_header_genome:
+        genome_id = next(iter(prefixes))
+        return genome_id, [(raw_id, local_id) for raw_id, (_prefix, local_id) in zip(raw_ids, split_ids)]
+
+    genome_id = fasta_path.stem
+    return genome_id, [(f"{genome_id}|{raw_id}", raw_id) for raw_id in raw_ids]
+
+
 def build_records(fasta_files: Iterable[Path]) -> tuple[list[GenomeRecord], list[ProteinRecord]]:
     genomes: list[GenomeRecord] = []
     proteins: list[ProteinRecord] = []
@@ -75,15 +91,12 @@ def build_records(fasta_files: Iterable[Path]) -> tuple[list[GenomeRecord], list
 
     for genome_index, fasta_path in enumerate(fasta_files):
         fasta_records = parse_fasta(fasta_path)
-        first_genome_id, _ = split_protein_id(fasta_records[0][0])
-        genomes.append(GenomeRecord(genome_index, first_genome_id, fasta_path))
+        raw_ids = [protein_id for protein_id, _sequence in fasta_records]
+        genome_id, normalized_ids = infer_genome_and_protein_ids(fasta_path, raw_ids)
+        genomes.append(GenomeRecord(genome_index, genome_id, fasta_path))
 
-        for protein_id, sequence in fasta_records:
-            genome_id, local_protein_id = split_protein_id(protein_id)
-            if genome_id != first_genome_id:
-                raise FastaFormatError(
-                    f"Genome ID mismatch in {fasta_path}: expected {first_genome_id}, got {genome_id}."
-                )
+        for (protein_id, sequence), (normalized_protein_id, local_protein_id) in zip(fasta_records, normalized_ids):
+            protein_id = normalized_protein_id
             if protein_id in seen_proteins:
                 raise FastaFormatError(f"Duplicate protein ID found: {protein_id}")
             seen_proteins.add(protein_id)
@@ -99,3 +112,14 @@ def build_records(fasta_files: Iterable[Path]) -> tuple[list[GenomeRecord], list
             )
 
     return genomes, proteins
+
+
+def _split_optional(protein_id: str) -> tuple[str | None, str]:
+    if "|" not in protein_id:
+        return None, protein_id
+    prefix, local_protein_id = protein_id.split("|", 1)
+    if not prefix or not local_protein_id:
+        raise FastaFormatError(
+            f"Protein ID '{protein_id}' must not contain empty fields around '|'."
+        )
+    return prefix, local_protein_id

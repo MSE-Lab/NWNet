@@ -131,7 +131,9 @@ nwnet/initial_network/
 职责：
 
 - 解析按基因组组织的蛋白 FASTA。
+- 兼容 `genome_id|local_protein_id` 与 UniProt `sp|...` / `tr|...` header。
 - 生成 `genomes.tsv`、`proteins.tsv`、`protein_sequences.faa`。
+- 生成每个基因组的规范化 FASTA，供外部比对工具使用。
 - 构建小世界基因组网络。
 - 执行基因组对比对任务。
 - 支持断点续接。
@@ -145,6 +147,8 @@ output/
     genomes.tsv
     proteins.tsv
     protein_sequences.faa
+    genome_fastas/
+      0.faa
   genome_network/
     genome_edges.tsv
     genome_network_metrics.json

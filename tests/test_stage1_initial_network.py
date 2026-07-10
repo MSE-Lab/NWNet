@@ -54,6 +54,29 @@ class Stage1Tests(unittest.TestCase):
             self.assertEqual(proteins[2].protein_id, "GCA_2|ORF_00008")
             self.assertEqual(proteins[2].local_protein_id, "ORF_00008")
 
+    def test_build_records_accepts_uniprot_headers_with_file_genome_id(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "UP000000425_122586.fasta").write_text(
+                ">sp|P14835|PSBH_SYNY3 Photosystem II reaction center protein H\n"
+                "MAQRTR\n"
+                ">tr|A0A000|EXAMPLE Unreviewed protein\n"
+                "MNNNNN\n",
+                encoding="utf-8",
+            )
+            (root / "UP000000001_000001.fasta").write_text(
+                ">sp|P14835|PSBH_OTHER Same accession in another genome\n"
+                "MAQRTR\n",
+                encoding="utf-8",
+            )
+
+            genomes, proteins = build_records(discover_fasta_files(root))
+
+            self.assertEqual(genomes[1].genome_id, "UP000000425_122586")
+            self.assertEqual(proteins[1].protein_id, "UP000000425_122586|sp|P14835|PSBH_SYNY3")
+            self.assertEqual(proteins[2].protein_id, "UP000000425_122586|tr|A0A000|EXAMPLE")
+            self.assertEqual(proteins[1].local_protein_id, "sp|P14835|PSBH_SYNY3")
+
     def test_user_odd_k_is_adjusted_and_warned(self) -> None:
         k, warnings = normalize_k(n=12, k=3, user_supplied=True)
         self.assertEqual(k, 4)
@@ -122,6 +145,8 @@ class Stage1Tests(unittest.TestCase):
             network = output_dir / "initial_network" / "initial_protein_network.tsv"
             self.assertIn("source_protein_index", network.read_text(encoding="utf-8"))
             self.assertIn("0\t1\t0.45", network.read_text(encoding="utf-8"))
+            normalized_fasta = output_dir / "mappings" / "genome_fastas" / "0.faa"
+            self.assertIn(">G1|a", normalized_fasta.read_text(encoding="utf-8"))
 
     def test_cli_run_uses_align_method_parameter(self) -> None:
         parser = build_parser()
