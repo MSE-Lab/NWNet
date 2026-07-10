@@ -13,7 +13,9 @@
 - 对小 CC 进行跳过处理，避免过度拆分。
 - 使用 Louvain 模块度判断 CC 是否结构松散、是否需要适应性 inflation。
 - 使用基于无权密度的平方根指数下降模型计算适应性 inflation。
+- 固定使用 `igraph` 执行 Louvain 社区检测。
 - 并行执行多个 CC 的 MCL job，提高运行速度。
+- 并行执行大 CC 的 Louvain 决策分析，并用进度条显示进度。
 - 对适应性 MCL job 支持断点续接。
 
 ## 输入
@@ -81,9 +83,19 @@ Adaptive MCL 先对优化网络划分 connected components，简称 CC，然后�
 - 每个需要运行 MCL 的 CC 是一个独立 job。
 - 多个 CC MCL job 并行执行。
 
+当前实现中，小 CC 会直接生成 `skip_small_cc` 决策，不进入 Louvain 分析队列；屏幕上的大 CC 分析进度条只统计 `CC size >= min_cc_size_for_adaptive_mcl` 的 CC。
+
 ## CC 划分
 
 Adaptive MCL 首先在 `optimized_network.tsv` 上划分无向 connected components。
+
+为了避免对每个 CC 反复扫描全图，程序会先一次性建立每个 CC 的边列表：
+
+```text
+component_edge_lists(edges, components)
+```
+
+后续 density、Louvain 和 MCL 子图写出都复用该 CC 自己的边列表。
 
 每个 CC 记录：
 
@@ -124,6 +136,12 @@ min_cc_size_for_adaptive_mcl = 10
 
 ```text
 Q = modularity(G_cc, louvain_communities, weight="weight")
+```
+
+Louvain 使用：
+
+```text
+igraph.Graph.community_multilevel(weights=...)
 ```
 
 默认模块度阈值：
@@ -222,9 +240,21 @@ for each connected component CC:
 
 不同 CC 不合并运行 MCL。每个 CC 独立运行，保证每个 CC 可以使用自己的 inflation。
 
+屏幕日志不逐行打印每个 CC 的 density、Q 和 action；这些详细信息写入 `adaptive_cc_metrics.tsv`。大 CC Louvain 决策和 adaptive MCL job 都使用进度条格式显示。
+
 ## 并行策略
 
-Adaptive MCL 中，每个需要运行 MCL 的 CC 是一个独立 MCL job。
+Adaptive MCL 中，大 CC Louvain 决策和每个需要运行 MCL 的 CC job 都可以并行。
+
+大 CC Louvain 决策：
+
+```text
+parallel_jobs = min(--cpus, large_cc_count)
+```
+
+小 CC 不进入该队列。
+
+每个需要运行 MCL 的 CC 是一个独立 MCL job。
 
 多个 CC MCL job 可以并行运行。
 

@@ -19,7 +19,9 @@
 
 主要输入是一个包含蛋白 FASTA 文件的目录。建议支持的文件扩展名包括 `.faa`、`.fa` 和 `.fasta`。
 
-每个 FASTA 文件代表一个基因组。FASTA header 的起始部分应符合：
+每个 FASTA 文件代表一个基因组。当前实现支持两类 FASTA header。
+
+第一类是基因组前缀格式：
 
 ```text
 >genome_id|local_protein_id optional description
@@ -39,6 +41,31 @@ GCA_002494365.2|ORF_00008
 ```
 
 不能只使用后半部分的本地蛋白 ID，例如 `ORF_00008`，作为唯一蛋白键。不同基因组中可能存在相同的本地蛋白名称，因此必须使用完整的 `genome_id|local_protein_id`。
+
+第二类是 UniProt 或通用 accession 格式：
+
+```text
+>sp|P14835|PSBH_SYNY3 Photosystem II reaction center protein H ...
+>tr|A0A000|EXAMPLE Unreviewed protein ...
+```
+
+这类 header 中的 `sp` / `tr` 不是基因组 ID。程序使用 FASTA 文件名去掉 `.fasta`、`.faa` 或 `.fa` 后缀后的部分作为 `genome_id`，并生成唯一蛋白 ID：
+
+```text
+<file_stem>|<original_header_id>
+```
+
+例如 `UP000000425_122586.fasta` 中的：
+
+```text
+>sp|P14835|PSBH_SYNY3 ...
+```
+
+会映射为：
+
+```text
+UP000000425_122586|sp|P14835|PSBH_SYNY3
+```
 
 ## ID 映射
 
@@ -65,16 +92,21 @@ protein_index	protein_id	genome_index	genome_id	local_protein_id
 - 内部网络文件使用整数 ID。
 - 最终 orthogroup 输出时，再将整数 ID 映射回完整蛋白 ID。
 - 如果完整蛋白 ID 重复，程序应报错。
-- 如果 FASTA header 中解析出的 genome ID 与文件对应的 genome ID 不一致，程序应报告该不一致。
+- 对 `genome_id|local_protein_id` 格式，如果 FASTA header 中解析出的 genome ID 与同一文件内已有 genome ID 不一致，程序应报告该不一致。
+- 对 UniProt/accession 格式，genome ID 来自文件名去掉后缀后的 stem，因此同一文件内允许同时出现 `sp|...` 和 `tr|...`。
 
 ## 基因组级小世界网络
 
 基因组节点按输入 FASTA 文件名排序。这样在相同输入和相同随机种子的情况下，生成的小世界网络可复现。
 
-基因组级网络使用：
+基因组级网络使用项目内实现的 Newman-Watts-Strogatz 小世界构建逻辑，避免额外依赖 `networkx`。
 
-```python
-networkx.newman_watts_strogatz_graph(n, k, p, seed=seed)
+实现步骤：
+
+```text
+按 genome_index 构建环形邻域边
+按概率 p 为每个环形边源节点尝试添加一条随机长程边
+使用 seed 固定随机数生成器，保证可复现
 ```
 
 参数：
@@ -242,7 +274,7 @@ output/alignments/0__1/
   "subject_genome_index": 1,
   "query_genome_id": "GCA_002494365.2",
   "subject_genome_id": "GCA_XXXXXXXXX.X",
-  "backend": "diamond",
+  "align_method": "diamond",
   "status": "done",
   "started_at": "2026-07-09T10:30:00",
   "finished_at": "2026-07-09T10:33:21",
@@ -254,15 +286,16 @@ output/alignments/0__1/
     "min_coverage": 0.5,
     "max_evalue": "1e-5",
     "weighting": "identity",
-    "backend": "diamond"
+    "align_method": "diamond"
   }
 }
 ```
 
-第一版实现应包含：
+当前实现包含：
 
+- 默认跳过同时具备 `status.json.status == "done"` 和 `hits.tsv` 的已完成任务。
+- failed / incomplete / missing 的任务会继续运行。
 - `--force`：即使任务已标记为完成，也强制重跑。
-- `--rerun-failed`：只重跑失败或未完成任务，保留已完成任务。
 
 第一阶段输出中不需要 `command.txt` 或 `stderr.log`。
 
@@ -309,6 +342,9 @@ output/
   mappings/
     genomes.tsv
     proteins.tsv
+    protein_sequences.faa
+    genome_fastas/
+      0.faa
   genome_network/
     genome_edges.tsv
     genome_network_metrics.json
@@ -330,7 +366,7 @@ output/
 
 - 输入目录存在
 - 至少包含两个 FASTA 文件
-- 每个 FASTA header 包含 `genome_id|local_protein_id`
+- 每个 FASTA header 能按 `genome_id|local_protein_id` 或 UniProt/accession 格式解析
 - 完整蛋白 ID 全局唯一
 - genome ID 可以一致映射
 - `k` 调整后处于合法范围

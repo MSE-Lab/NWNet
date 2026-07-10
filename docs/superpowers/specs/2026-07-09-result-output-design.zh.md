@@ -67,6 +67,7 @@ Orthogroups/
   Singlecopy.csv
   UnassignedGenes.txt
   Orthogroups.GeneCount.tsv
+  OutputStats.json
   Benchmark/
     ortholog_pairs.tsv
 ```
@@ -256,7 +257,14 @@ OG0000001	1	20	26	47
 
 Benchmark export 默认不生成，只有用户显式设置参数时才输出。
 
-第一版建议支持：
+参数取值：
+
+```text
+--benchmark-export none
+--benchmark-export pairwise
+```
+
+选择 pairwise 时输出：
 
 ```text
 --benchmark-export pairwise
@@ -296,13 +304,13 @@ P30410	P01325
 
 ## 统计指标
 
-建议额外输出：
+当前实现额外输出：
 
 ```text
-Orthogroups/OutputStats.txt
+Orthogroups/OutputStats.json
 ```
 
-建议记录：
+记录内容：
 
 - 总基因组数
 - 总 protein 数

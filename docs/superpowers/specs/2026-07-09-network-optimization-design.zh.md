@@ -9,10 +9,10 @@
 ## 目标
 
 - 基于初始蛋白相似性网络构建基础无向网络。
-- 支持三种基础网络处理方法：`rbh`、`cutoff`、`global_best_hit`。
+- 支持三种基础网络处理方法：`rbh`、`cutoff`、`global-best-hit`。
 - 对基础网络划分连通分量，并为足够大的连通分量挑选代表序列。
 - 通过代表序列跨连通分量比对补充连接。
-- 基于代表补边形成 CC meta-graph，选择合适的 meta-component 进行跨原始 CC 的 all-to-all 补边。
+- 基于代表补边形成 CC meta-graph，并只对代表序列直接支持的 CC pair 进行跨原始 CC 的 all-to-all 补边。
 - 使用 Jaccard 对最终网络边权进行结构修饰。
 - 输出简洁的三列 MCL 输入网络。
 
@@ -35,10 +35,10 @@ source_protein_index	target_protein_index	weight	identity	coverage	evalue	bitsco
 
 ```text
 output/mappings/proteins.tsv
-原始 genome FASTA 目录，或第一阶段生成的蛋白序列索引
+output/mappings/protein_sequences.faa
 ```
 
-`proteins.tsv` 用于从 `protein_index` 还原完整 `protein_id` 和所属 genome。代表序列的氨基酸序列需要从原始 genome FASTA 目录或序列索引中提取。
+`proteins.tsv` 用于从 `protein_index` 还原完整 `protein_id` 和所属 genome。代表序列和 CC FASTA 的氨基酸序列从第一阶段生成的 `protein_sequences.faa` 中提取。
 
 ## 输出
 
@@ -65,10 +65,16 @@ output/network_optimization/
   representatives.faa
   representatives.tsv
   representative_hits.tsv
+  representative_alignment/
   cc_pair_alignments/
     cc_12__cc_45/
       hits.tsv
       status.json
+  cc_fastas/
+    cc_12.faa
+  cc_databases/
+    diamond/
+      cc_45.dmnd
   metrics/
     network_optimization_metrics.json
     connected_components.tsv
@@ -80,7 +86,7 @@ output/network_optimization/
 ```text
 initial_protein_network.tsv
  -> 合并重复无向边
- -> 基础网络处理: rbh / cutoff / global_best_hit
+ -> 基础网络处理: rbh / cutoff / global-best-hit
  -> 基础无向网络
  -> 划分基础 connected components
  -> 跳过过小 CC
@@ -89,7 +95,7 @@ initial_protein_network.tsv
  -> 构建 CC meta-graph
  -> 划分 meta-components
  -> 跳过最大的若干 meta-components 和过大 meta-components
- -> 对剩余 meta-components 内不同原始 CC 之间做 all-to-all
+ -> 只对代表序列直接连接支持的 CC pair 做 all-to-all
  -> 通过阈值的跨 CC hits 补入网络
  -> Jaccard 权重优化
  -> optimized_network.tsv
@@ -361,21 +367,20 @@ max_meta_component_protein_count = 5000
 
 ## 跨原始 CC All-to-All 补边
 
-对未跳过的 meta-component，只比较其中不同原始 CC 之间的蛋白。
+对未跳过的 meta-component，不再把其中所有原始 CC 两两展开。当前实现只比较代表序列补边已经直接支持的 CC pair。
 
 不比较同一个原始 CC 内部的蛋白，因为原始 CC 内部在基础网络中已经连通。
 
 示例：
 
 ```text
-meta-component = CC1 + CC2 + CC3
+代表序列补边支持：CC1-CC2、CC2-CC3
 ```
 
 需要比较：
 
 ```text
 CC1 vs CC2
-CC1 vs CC3
 CC2 vs CC3
 ```
 
@@ -385,9 +390,12 @@ CC2 vs CC3
 CC1 内部
 CC2 内部
 CC3 内部
+CC1 vs CC3
 ```
 
 跨 CC all-to-all 比对后，保留通过阈值的蛋白-蛋白 hit，并补入网络。
+
+这样可以避免 meta-component 内 clique 式展开，显著减少 CC-pair job 数量。
 
 阈值：
 
@@ -435,9 +443,9 @@ output/network_optimization/cc_pair_alignments/
 - `--force` 强制重跑已完成任务。
 - 只跳过满足完成标准的任务。
 
-## CPU 调度
+## CPU 调度与缓存
 
-跨 CC all-to-all 沿用第一阶段的 CPU 自动调度逻辑。
+跨 CC all-to-all 的每个 job 是蛋白集合之间的 pairwise 搜索。当前实现固定每个 CC-pair job 使用 1 个 CPU，并通过增加并行 job 数利用总 CPU。
 
 用户只输入总 CPU 数：
 
@@ -447,12 +455,20 @@ output/network_optimization/cc_pair_alignments/
 
 调度规则：
 
-- 单个 job 最少使用 1 个 CPU。
-- 单个 job 最多使用 4 个 CPU。
-- 并行 job 数不能超过尚未完成的 CC pair job 数。
-- 实际调度 CPU 数不能超过 `--cpus`。
-- 尽量用满用户给定 CPU。
-- 如果多个组合使用的 CPU 数相同，优先选择单个 job CPU 数更多的组合。
+```text
+threads_per_job = 1
+parallel_jobs = min(--cpus, pending_job_count)
+```
+
+为减少重复 IO 和建库开销，当前实现会缓存参与补边的 CC FASTA 和 DIAMOND 数据库：
+
+```text
+output/network_optimization/cc_fastas/
+output/network_optimization/cc_databases/diamond/
+```
+
+- 每个参与补边的 CC 只提取并写出一次 FASTA。
+- 使用 DIAMOND 时，每个作为 subject 的 CC 只建一次数据库，并被多个 CC-pair job 复用。
 
 ## Jaccard 权重优化
 
