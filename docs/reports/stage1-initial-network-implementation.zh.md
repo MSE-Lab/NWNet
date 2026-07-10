@@ -66,11 +66,13 @@ GCA_002494365.2|ORF_00008
 >tr|A0A000|EXAMPLE Unreviewed protein ...
 ```
 
-这类 header 中的 `sp` / `tr` 不是基因组 ID，而是 UniProt 数据库来源。程序会使用 FASTA 文件名作为 `genome_id`，并生成唯一蛋白 ID：
+这类 header 中的 `sp` / `tr` 不是基因组 ID，而是 UniProt 数据库来源。程序会使用 FASTA 文件名去掉后缀后的部分作为 `genome_id`，并生成唯一蛋白 ID：
 
 ```text
 <file_stem>|<original_header_id>
 ```
+
+其中 `<file_stem>` 表示去掉 `.fasta`、`.faa` 或 `.fa` 后缀后的文件名。
 
 例如文件名为：
 
