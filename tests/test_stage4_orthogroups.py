@@ -41,7 +41,8 @@ class Stage4Tests(unittest.TestCase):
                 "5\t4\n"
                 "1\t0\n"
                 "1\t1\n"
-                "1\t2\n",
+                "1\t2\n"
+                "9\t6\n",
                 encoding="utf-8",
             )
 
@@ -61,6 +62,7 @@ class Stage4Tests(unittest.TestCase):
             orthogroups = (output / "Orthogroups.txt").read_text(encoding="utf-8").splitlines()
             self.assertEqual(orthogroups[0], "OG0000000: G1|a G2|b G3|c")
             self.assertEqual(orthogroups[1], "OG0000001: G1|d G2|e")
+            self.assertNotIn("G1|x", "\n".join(orthogroups))
             summary_text = (output / "Summary.txt").read_text(encoding="utf-8")
             self.assertIn("Core\t>=99%\t1", summary_text)
             self.assertIn("Shell\t>=15% and <95%\t1", summary_text)

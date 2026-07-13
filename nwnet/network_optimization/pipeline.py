@@ -6,9 +6,10 @@ from time import perf_counter
 
 from nwnet.alignment import get_backend
 from nwnet.alignment.hits import parse_indexed_backend_hits, read_hits, write_hits
-from nwnet.core.io_utils import atomic_replace, ensure_dir, write_json, write_tsv
+from nwnet.core.io_utils import atomic_replace, ensure_dir, read_json, write_json, write_tsv
 from nwnet.core.progress import log, progress_bar, stage
 from nwnet.core.scheduler import choose_cpu_layout
+from nwnet.core.signatures import node_signature
 
 from .base_filters import apply_base_filter, deduplicate_undirected_edges
 from .graph_io import EdgeRecord, ProteinInfo, read_initial_network, read_proteins, write_edge_details, write_optimized_network
@@ -86,7 +87,17 @@ def run_pipeline(parameters: NetworkOptimizationParameters) -> dict[str, object]
     log(f"Meta-components: {len(meta_info)}")
     log(f"Skipped meta-components: {sum(1 for info in meta_info if info.skipped)}")
 
-    cc_jobs = [CcPairJob(meta_id, left, right) for meta_id, left, right in direct_cc_pair_jobs(meta_info, meta_bridge_edges, protein_to_cc)]
+    component_by_id = {component.cc_id: component for component in components}
+    cc_jobs = [
+        CcPairJob(
+            meta_id,
+            left,
+            right,
+            node_signature(component_by_id[left].nodes),
+            node_signature(component_by_id[right].nodes),
+        )
+        for meta_id, left, right in direct_cc_pair_jobs(meta_info, meta_bridge_edges, protein_to_cc)
+    ]
     log(f"Cross-CC all-to-all jobs: {len(cc_jobs)}")
     cc_pair_edges = run_cc_pair_jobs(parameters, cc_jobs, components, proteins)
     log(f"Cross-CC added edges: {len(cc_pair_edges)}")
@@ -181,7 +192,18 @@ def run_cc_pair_jobs(
 ) -> list[EdgeRecord]:
     if not jobs:
         return []
-    pending = [job for job in jobs if parameters.force or not is_job_complete(parameters.output_dir / "cc_pair_alignments" / job.job_id)]
+    alignment_parameters = make_alignment_parameters(parameters)
+    pending = [
+        job
+        for job in jobs
+        if parameters.force
+        or not is_job_complete(
+            parameters.output_dir / "cc_pair_alignments" / job.job_id,
+            job=job,
+            align_method=parameters.align_method,
+            parameters=alignment_parameters,
+        )
+    ]
     layout = choose_cpu_layout(parameters.cpus, len(pending), max_threads_per_job=1)
     log(f"Cross-CC all-to-all pending jobs: {len(pending)}/{len(jobs)}")
     log(f"Cross-CC CPU layout: parallel_jobs={layout.parallel_jobs}, threads_per_job={layout.threads_per_job}, used_cpus={layout.used_cpus}")
@@ -193,7 +215,17 @@ def run_cc_pair_jobs(
         cc_databases = prepare_cc_databases(parameters, backend, pending, cc_fastas)
         with ThreadPoolExecutor(max_workers=layout.parallel_jobs) as executor:
             futures = [
-                executor.submit(run_one_cc_pair_job, parameters, job, backend, cc_fastas, cc_databases, proteins, layout.threads_per_job)
+                executor.submit(
+                    run_one_cc_pair_job,
+                    parameters,
+                    job,
+                    backend,
+                    cc_fastas,
+                    cc_databases,
+                    proteins,
+                    layout.threads_per_job,
+                    alignment_parameters,
+                )
                 for job in pending
             ]
             completed = 0
@@ -208,7 +240,12 @@ def run_cc_pair_jobs(
     edges: list[EdgeRecord] = []
     for job in jobs:
         job_dir = parameters.output_dir / "cc_pair_alignments" / job.job_id
-        if not is_job_complete(job_dir):
+        if not is_job_complete(
+            job_dir,
+            job=job,
+            align_method=parameters.align_method,
+            parameters=alignment_parameters,
+        ):
             continue
         for hit in read_hits(job_dir / "hits.tsv"):
             edges.append(
@@ -238,7 +275,8 @@ def prepare_cc_fastas(
     missing_cc_ids = [
         cc_id
         for cc_id in cc_ids
-        if parameters.force or not fasta_by_cc[cc_id].exists()
+        if parameters.force
+        or not is_cc_fasta_current(fasta_by_cc[cc_id], node_signature(component_by_id[cc_id].nodes))
     ]
     if not missing_cc_ids:
         log(f"Reusing cached CC FASTA files: {len(cc_ids)}")
@@ -252,6 +290,15 @@ def prepare_cc_fastas(
     for completed, cc_id in enumerate(missing_cc_ids, start=1):
         nodes = sorted(component_by_id[cc_id].nodes)
         write_indexed_fasta(fasta_by_cc[cc_id], nodes, proteins, sequences)
+        write_json(
+            cc_fasta_status_path(fasta_by_cc[cc_id]),
+            {
+                "cc_id": cc_id,
+                "node_signature": node_signature(nodes),
+                "protein_count": len(nodes),
+                "status": "done",
+            },
+        )
         progress_bar("Prepare CC FASTA", completed, len(missing_cc_ids))
     return fasta_by_cc
 
@@ -271,14 +318,27 @@ def prepare_cc_databases(
     missing = [
         cc_id
         for cc_id in subject_cc_ids
-        if parameters.force or not db_by_cc[cc_id].with_suffix(".dmnd").exists()
+        if parameters.force
+        or not is_cc_database_current(
+            db_by_cc[cc_id],
+            node_signature(_cc_nodes_from_fasta(cc_fastas[cc_id])),
+        )
     ]
     if not missing:
         log(f"Reusing cached DIAMOND CC databases: {len(subject_cc_ids)}")
         return db_by_cc
     log(f"Preparing cached DIAMOND CC databases: missing={len(missing)}, total={len(subject_cc_ids)}")
     for completed, cc_id in enumerate(missing, start=1):
+        signature = node_signature(_cc_nodes_from_fasta(cc_fastas[cc_id]))
         backend.make_database(cc_fastas[cc_id], db_by_cc[cc_id])
+        write_json(
+            cc_database_status_path(db_by_cc[cc_id]),
+            {
+                "cc_id": cc_id,
+                "node_signature": signature,
+                "status": "done",
+            },
+        )
         progress_bar("Prepare DIAMOND CC DB", completed, len(missing))
     return db_by_cc
 
@@ -291,6 +351,7 @@ def run_one_cc_pair_job(
     cc_databases: dict[int, Path],
     proteins: dict[int, ProteinInfo],
     threads: int,
+    alignment_parameters: dict[str, object],
 ) -> None:
     job_dir = parameters.output_dir / "cc_pair_alignments" / job.job_id
     ensure_dir(job_dir)
@@ -321,10 +382,57 @@ def run_one_cc_pair_job(
         tmp_hits = job_dir / "hits.tmp.tsv"
         write_hits(tmp_hits, hits)
         atomic_replace(tmp_hits, job_dir / "hits.tsv")
-        write_done_status(job_dir, job, parameters.align_method, len(hits))
+        write_done_status(job_dir, job, parameters.align_method, alignment_parameters, len(hits))
     except Exception as exc:
         write_failed_status(job_dir, job, parameters.align_method, str(exc))
         raise
+
+
+def make_alignment_parameters(parameters: NetworkOptimizationParameters) -> dict[str, object]:
+    return {
+        "min_identity": parameters.min_identity,
+        "min_coverage": parameters.min_coverage,
+        "max_evalue": parameters.max_evalue,
+        "weighting": parameters.weighting,
+        "align_method": parameters.align_method,
+    }
+
+
+def cc_fasta_status_path(path: Path) -> Path:
+    return path.with_suffix(path.suffix + ".status.json")
+
+
+def cc_database_status_path(db_prefix: Path) -> Path:
+    return db_prefix.with_suffix(".status.json")
+
+
+def is_cc_fasta_current(path: Path, signature: str) -> bool:
+    if not path.exists():
+        return False
+    try:
+        status = read_json(cc_fasta_status_path(path))
+    except Exception:
+        return False
+    return status.get("status") == "done" and status.get("node_signature") == signature
+
+
+def is_cc_database_current(db_prefix: Path, signature: str) -> bool:
+    if not db_prefix.with_suffix(".dmnd").exists():
+        return False
+    try:
+        status = read_json(cc_database_status_path(db_prefix))
+    except Exception:
+        return False
+    return status.get("status") == "done" and status.get("node_signature") == signature
+
+
+def _cc_nodes_from_fasta(path: Path) -> list[int]:
+    nodes: list[int] = []
+    with path.open("r", encoding="utf-8") as handle:
+        for line in handle:
+            if line.startswith(">"):
+                nodes.append(int(line[1:].split("|", 1)[0]))
+    return nodes
 
 
 def write_meta_components(path: Path, meta_info: list[MetaComponentInfo]) -> None:

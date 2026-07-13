@@ -160,7 +160,9 @@ nwnet/parameters.py
 
 断点续接行为：
 
-- 默认跳过已经 `done` 的任务。
+- 默认跳过已经 `done` 且与本次运行参数一致的任务。
+- 复用任务时会校验 genome-pair、`align_method`、`min_identity`、`min_coverage`、`max_evalue` 和 `weighting`。
+- 如果修改了上述任一参数，旧 `hits.tsv` 会被视为过期并重新运行。
 - failed / incomplete / missing 的任务会继续运行。
 - `--force` 会强制重跑所有可断点续接任务。
 
@@ -212,6 +214,6 @@ python -m unittest discover -s tests -v
 结果：
 
 ```text
-Ran 22 tests
+Ran 25 tests
 OK
 ```

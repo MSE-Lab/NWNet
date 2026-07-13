@@ -27,7 +27,12 @@ def job_dir(base_dir: Path, job: ComparisonJob) -> Path:
     return base_dir / job.job_id
 
 
-def is_job_complete(path: Path) -> bool:
+def is_job_complete(
+    path: Path,
+    job: ComparisonJob | None = None,
+    align_method: str | None = None,
+    parameters: dict[str, Any] | None = None,
+) -> bool:
     status_path = path / "status.json"
     hits_path = path / "hits.tsv"
     if not status_path.exists() or not hits_path.exists():
@@ -36,7 +41,24 @@ def is_job_complete(path: Path) -> bool:
         status = read_json(status_path)
     except Exception:
         return False
-    return status.get("status") == "done"
+    if status.get("status") != "done":
+        return False
+    if job is not None:
+        expected = {
+            "job_id": job.job_id,
+            "query_genome_index": job.source.genome_index,
+            "subject_genome_index": job.target.genome_index,
+            "query_genome_id": job.source.genome_id,
+            "subject_genome_id": job.target.genome_id,
+        }
+        for field, value in expected.items():
+            if status.get(field) != value:
+                return False
+    if align_method is not None and status.get("align_method") != align_method:
+        return False
+    if parameters is not None and status.get("parameters") != parameters:
+        return False
+    return True
 
 
 def write_done_status(

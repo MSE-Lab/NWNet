@@ -144,10 +144,14 @@ class Stage1Tests(unittest.TestCase):
                 resumed = run_pipeline(
                     InitialNetworkParameters(input_dir=input_dir, output_dir=output_dir, cpus=4, k=1)
                 )
+                changed_parameters = run_pipeline(
+                    InitialNetworkParameters(input_dir=input_dir, output_dir=output_dir, cpus=4, k=1, min_coverage=0.3)
+                )
 
             self.assertEqual(summary["initial_edge_count"], 1)
             self.assertEqual(resumed["pending_job_count"], 0)
-            self.assertEqual(fake_backend.search_calls, 1)
+            self.assertEqual(changed_parameters["pending_job_count"], 1)
+            self.assertEqual(fake_backend.search_calls, 2)
             self.assertTrue(is_job_complete(output_dir / "alignments" / "0__1"))
             network = output_dir / "initial_network" / "initial_protein_network.tsv"
             self.assertIn("source_protein_index", network.read_text(encoding="utf-8"))

@@ -30,8 +30,9 @@ def run_pipeline(parameters: OrthogroupParameters) -> dict[str, object]:
     log(f"MCL clusters: {len(clusters)}")
     validate_clusters(clusters, proteins)
 
-    orthogroups = build_orthogroups(clusters)
-    assigned = {protein_index for members in clusters.values() for protein_index in members}
+    proper_clusters = {cluster_id: members for cluster_id, members in clusters.items() if len(members) > 1}
+    orthogroups = build_orthogroups(proper_clusters)
+    assigned = {protein_index for members in proper_clusters.values() for protein_index in members}
     unassigned = sorted(set(proteins) - assigned)
     log(f"Orthogroups: {len(orthogroups)}")
     log(f"Unassigned genes: {len(unassigned)}")

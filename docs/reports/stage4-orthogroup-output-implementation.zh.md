@@ -140,12 +140,17 @@ OG0000000,geneA,geneB,geneC
 未分配基因定义：
 
 ```text
-存在于 proteins.tsv，但没有出现在任何 MCL cluster 中的 protein
+存在于 proteins.tsv，但没有出现在任何多成员 MCL cluster 中的 protein
 ```
+
+这包括两类情况：
+
+- 没有出现在 `clusters.tsv` 中的 protein。
+- 出现在 `clusters.tsv` 中，但所在 cluster 只有 1 个成员的 protein。
 
 每行一个完整 `protein_id`。
 
-未分配基因不加入 `Orthogroups.txt`，也不参与 Summary、Singlecopy 和 GeneCount 统计。
+未分配基因不加入 `Orthogroups.txt`，也不参与 Summary、Singlecopy 和 GeneCount 统计。该行为与 OrthoFinder 的 `Orthogroups_UnassignedGenes.tsv` 思路一致：主 Orthogroups 只保留多基因簇，单基因簇单独报告。
 
 ### Orthogroups.GeneCount.tsv
 
@@ -236,7 +241,7 @@ python -m unittest discover -s tests -v
 结果：
 
 ```text
-Ran 22 tests
+Ran 25 tests
 OK
 ```
 
@@ -246,6 +251,6 @@ OK
 - OG 内基因按 genome/protein 顺序输出。
 - Summary 分类统计。
 - Singlecopy.csv 输出。
-- UnassignedGenes.txt 输出。
+- UnassignedGenes.txt 输出，并确认单成员 cluster 不进入主 Orthogroups。
 - Orthogroups.GeneCount.tsv 输出。
 - benchmark pairwise TSV 输出，且排除同基因组 pair。

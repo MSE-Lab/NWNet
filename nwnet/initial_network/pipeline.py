@@ -54,8 +54,21 @@ def run_pipeline(parameters: InitialNetworkParameters) -> dict[str, object]:
         log(f"WARNING: {warning}")
 
     jobs = make_jobs(genomes, sw_result.edges)
-    write_job_manifest(parameters.output_dir, jobs, status_base_dir=parameters.output_dir / "alignments")
-    pending_jobs = select_pending_jobs(parameters.output_dir / "alignments", jobs, parameters.force)
+    alignment_parameters = make_alignment_parameters(parameters)
+    write_job_manifest(
+        parameters.output_dir,
+        jobs,
+        status_base_dir=parameters.output_dir / "alignments",
+        align_method=parameters.align_method,
+        alignment_parameters=alignment_parameters,
+    )
+    pending_jobs = select_pending_jobs(
+        parameters.output_dir / "alignments",
+        jobs,
+        parameters.force,
+        parameters.align_method,
+        alignment_parameters,
+    )
     layout = choose_cpu_layout(parameters.cpus, len(pending_jobs))
     log(f"Genome-pair comparison jobs: total={len(jobs)}, pending={len(pending_jobs)}")
     log(f"CPU layout: parallel_jobs={layout.parallel_jobs}, threads_per_job={layout.threads_per_job}, used_cpus={layout.used_cpus}")
@@ -69,9 +82,20 @@ def run_pipeline(parameters: InitialNetworkParameters) -> dict[str, object]:
     else:
         log("No pending genome-pair alignments; all completed jobs are reused")
 
-    merged_hits = merge_completed_hits(parameters.output_dir / "alignments", jobs)
+    merged_hits = merge_completed_hits(
+        parameters.output_dir / "alignments",
+        jobs,
+        parameters.align_method,
+        alignment_parameters,
+    )
     write_initial_network(parameters.output_dir, merged_hits)
-    write_job_manifest(parameters.output_dir, jobs, status_base_dir=parameters.output_dir / "alignments")
+    write_job_manifest(
+        parameters.output_dir,
+        jobs,
+        status_base_dir=parameters.output_dir / "alignments",
+        align_method=parameters.align_method,
+        alignment_parameters=alignment_parameters,
+    )
     log(f"Merged initial protein edges: {len(merged_hits)}")
     log(f"Wrote initial network: {parameters.output_dir / 'initial_network' / 'initial_protein_network.tsv'}")
 
@@ -93,10 +117,25 @@ def make_jobs(genomes: list[GenomeRecord], genome_edges: list[tuple[int, int]]) 
     return [ComparisonJob(genome_by_index[source], genome_by_index[target]) for source, target in genome_edges]
 
 
-def select_pending_jobs(base_dir: Path, jobs: list[ComparisonJob], force: bool) -> list[ComparisonJob]:
+def select_pending_jobs(
+    base_dir: Path,
+    jobs: list[ComparisonJob],
+    force: bool,
+    align_method: str,
+    alignment_parameters: dict[str, object],
+) -> list[ComparisonJob]:
     if force:
         return jobs
-    return [job for job in jobs if not is_job_complete(job_dir(base_dir, job))]
+    return [
+        job
+        for job in jobs
+        if not is_job_complete(
+            job_dir(base_dir, job),
+            job=job,
+            align_method=align_method,
+            parameters=alignment_parameters,
+        )
+    ]
 
 
 def run_jobs(
@@ -108,13 +147,7 @@ def run_jobs(
     parallel_jobs: int,
 ) -> None:
     protein_by_id = protein_lookup(proteins)
-    alignment_parameters = {
-        "min_identity": parameters.min_identity,
-        "min_coverage": parameters.min_coverage,
-        "max_evalue": parameters.max_evalue,
-        "weighting": parameters.weighting,
-        "align_method": backend.name,
-    }
+    alignment_parameters = make_alignment_parameters(parameters)
     with ThreadPoolExecutor(max_workers=parallel_jobs) as executor:
         futures = [
             executor.submit(
@@ -172,11 +205,16 @@ def run_one_job(
         raise
 
 
-def merge_completed_hits(alignments_dir: Path, jobs: list[ComparisonJob]) -> list[AlignmentHit]:
+def merge_completed_hits(
+    alignments_dir: Path,
+    jobs: list[ComparisonJob],
+    align_method: str,
+    alignment_parameters: dict[str, object],
+) -> list[AlignmentHit]:
     merged: list[AlignmentHit] = []
     for job in jobs:
         path = job_dir(alignments_dir, job)
-        if is_job_complete(path):
+        if is_job_complete(path, job=job, align_method=align_method, parameters=alignment_parameters):
             merged.extend(read_hits(path / "hits.tsv"))
     return merged
 
@@ -200,7 +238,13 @@ def write_initial_network(output_dir: Path, hits: list[AlignmentHit]) -> None:
     )
 
 
-def write_job_manifest(output_dir: Path, jobs: list[ComparisonJob], status_base_dir: Path) -> None:
+def write_job_manifest(
+    output_dir: Path,
+    jobs: list[ComparisonJob],
+    status_base_dir: Path,
+    align_method: str,
+    alignment_parameters: dict[str, object],
+) -> None:
     write_tsv(
         output_dir / "manifests" / "comparison_jobs.tsv",
         [
@@ -218,8 +262,25 @@ def write_job_manifest(output_dir: Path, jobs: list[ComparisonJob], status_base_
                 job.target.genome_index,
                 job.source.genome_id,
                 job.target.genome_id,
-                "done" if is_job_complete(job_dir(status_base_dir, job)) else "pending",
+                "done"
+                if is_job_complete(
+                    job_dir(status_base_dir, job),
+                    job=job,
+                    align_method=align_method,
+                    parameters=alignment_parameters,
+                )
+                else "pending",
             ]
             for job in jobs
         ),
     )
+
+
+def make_alignment_parameters(parameters: InitialNetworkParameters) -> dict[str, object]:
+    return {
+        "min_identity": parameters.min_identity,
+        "min_coverage": parameters.min_coverage,
+        "max_evalue": parameters.max_evalue,
+        "weighting": parameters.weighting,
+        "align_method": parameters.align_method,
+    }

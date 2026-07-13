@@ -60,6 +60,7 @@ nwnet/core/
   io_utils.py
   scheduler.py
   progress.py
+  signatures.py
 ```
 
 职责：
@@ -68,6 +69,7 @@ nwnet/core/
 - JSON / TSV / 目录创建 / 原子替换等 IO 工具。
 - CPU 自动调度逻辑。
 - 屏幕进度输出工具。
+- 可复用缓存签名工具，用于参数、节点成员集合等稳定校验。
 
 ## 屏幕输出
 
@@ -136,7 +138,7 @@ nwnet/initial_network/
 - 生成每个基因组的规范化 FASTA，供外部比对工具使用。
 - 构建小世界基因组网络。
 - 执行基因组对比对任务。
-- 支持断点续接。
+- 支持断点续接；复用 `hits.tsv` 前会校验 `status.json`、基因组对、比对方法以及过滤/权重参数，避免参数变化后误用旧结果。
 - 输出 `initial_protein_network.tsv`。
 
 输出结构：
@@ -187,7 +189,8 @@ nwnet/network_optimization/
 - 使用代表序列补边。
 - 构建 CC meta-graph。
 - 仅对代表序列直接连接支持的 CC pair 执行跨 CC all-to-all 补边。
-- 缓存参与补边的 CC FASTA；使用 DIAMOND 时缓存并复用 CC 数据库，且可在 FASTA 更新或数据库损坏时自动重建。
+- 缓存参与补边的 CC FASTA；使用 DIAMOND 时缓存并复用 CC 数据库，且可在 FASTA 更新、CC 成员集合变化或数据库损坏时自动重建。
+- 跨 CC pair 任务复用前会校验左右 CC 成员签名、比对方法以及过滤/权重参数，避免补边阶段复用错误缓存。
 - 使用 Jaccard 修饰边权。
 - 输出 `optimized_network.tsv`。
 
@@ -206,9 +209,11 @@ output/network_optimization/
       status.json
   cc_fastas/
     cc_12.faa
+    cc_12.faa.status.json
   cc_databases/
     diamond/
       cc_45.dmnd
+      cc_45.dmnd.status.json
   metrics/
     connected_components.tsv
     meta_components.tsv
@@ -285,6 +290,8 @@ nwnet/orthogroups/
 - 读取第三部分 `clusters.tsv`。
 - 使用 `proteins.tsv` 和 `genomes.tsv` 将整数 ID 转回完整蛋白 ID。
 - 按 OG 大小从大到小编号。
+- 参考 OrthoFinder 习惯，主 Orthogroups 只保留多基因簇；单基因 cluster 与没有进入任何多基因簇的蛋白统一写入 `UnassignedGenes.txt`。
+- Summary、single-copy 和 gene count 矩阵只基于主 Orthogroups 统计。
 - 输出 orthogroup、summary、single-copy、unassigned genes、gene count 矩阵。
 - 可选输出 benchmark pairwise TSV。
 

@@ -8,7 +8,8 @@ from nwnet.network_optimization.base_filters import apply_base_filter, deduplica
 from nwnet.network_optimization.graph_io import EdgeRecord, ProteinInfo
 from nwnet.network_optimization.graph_utils import jaccard_update
 from nwnet.parameters import NetworkOptimizationParameters
-from nwnet.network_optimization.pipeline import run_pipeline
+from nwnet.network_optimization.jobs import CcPairJob, is_job_complete, write_done_status
+from nwnet.network_optimization.pipeline import cc_fasta_status_path, is_cc_fasta_current, run_pipeline
 from nwnet.network_optimization.meta_graph import MetaComponentInfo, direct_cc_pair_jobs
 from nwnet.network_optimization.representatives import component_infos, select_representatives
 from nwnet.network_optimization.graph_utils import connected_components
@@ -133,6 +134,43 @@ class Stage2Tests(unittest.TestCase):
             self.assertTrue(optimized.exists())
             self.assertIn("final_weight", optimized.read_text(encoding="utf-8"))
             self.assertTrue((output_dir / "metrics" / "network_optimization_metrics.json").exists())
+
+    def test_cc_pair_resume_requires_matching_signature_and_parameters(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            job_dir = root / "job"
+            job_dir.mkdir()
+            (job_dir / "hits.tsv").write_text(
+                "query_protein_index\tsubject_protein_index\tquery_genome_index\tsubject_genome_index\tidentity\tcoverage\tevalue\tbitscore\tweight\n",
+                encoding="utf-8",
+            )
+            job = CcPairJob(0, 1, 2, "left-a", "right-a")
+            parameters = {
+                "min_identity": 20.0,
+                "min_coverage": 0.5,
+                "max_evalue": 1e-5,
+                "weighting": "identity",
+                "align_method": "diamond",
+            }
+
+            write_done_status(job_dir, job, "diamond", parameters, 0)
+
+            self.assertTrue(is_job_complete(job_dir, job, "diamond", parameters))
+            self.assertFalse(is_job_complete(job_dir, CcPairJob(0, 1, 2, "left-b", "right-a"), "diamond", parameters))
+            self.assertFalse(is_job_complete(job_dir, job, "diamond", {**parameters, "min_coverage": 0.3}))
+
+    def test_cached_cc_fasta_requires_matching_node_signature(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fasta = root / "cc_1.faa"
+            fasta.write_text(">1|G1|a\nMMMM\n", encoding="utf-8")
+            cc_fasta_status_path(fasta).write_text(
+                '{"status":"done","node_signature":"abc","protein_count":1}',
+                encoding="utf-8",
+            )
+
+            self.assertTrue(is_cc_fasta_current(fasta, "abc"))
+            self.assertFalse(is_cc_fasta_current(fasta, "def"))
 
 
 def _proteins(genomes: list[int]) -> dict[int, ProteinInfo]:

@@ -199,6 +199,9 @@ output/network_optimization/cc_databases/diamond/
 
 - `cc_fastas/`：每个参与补边的 CC 只提取并写出一次 FASTA。
 - `cc_databases/diamond/`：使用 DIAMOND 时，每个作为 subject 的 CC 只建一次数据库，并被多个 CC-pair job 复用；如果 FASTA 更新或 DIAMOND 报告数据库损坏，程序会删除旧库并自动重建。
+- `cc_fastas/` 会同时写出状态文件，记录该 CC 的成员签名；如果同一个 `cc_id` 在新参数下对应的蛋白集合发生变化，旧 FASTA 不会被复用。
+- `cc_databases/diamond/` 也会记录 subject CC 的成员签名；签名不一致时会重建数据库。
+- `cc_pair_alignments/*/status.json` 会记录左右 CC 成员签名以及 `align_method`、`min_identity`、`min_coverage`、`max_evalue`、`weighting`；任一项不一致时，该 CC-pair job 会重新运行。
 
 ## Jaccard 权重优化
 
@@ -299,7 +302,7 @@ python -m unittest discover -s tests -v
 结果：
 
 ```text
-Ran 22 tests
+Ran 25 tests
 OK
 ```
 
