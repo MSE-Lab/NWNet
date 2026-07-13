@@ -100,13 +100,15 @@ protein_index	protein_id	genome_index	genome_id	local_protein_id
 
 基因组节点按输入 FASTA 文件名排序。这样在相同输入和相同随机种子的情况下，生成的小世界网络可复现。
 
-基因组级网络使用项目内实现的 Newman-Watts-Strogatz 小世界构建逻辑，避免额外依赖 `networkx`。
+基因组级网络使用与 NetworkX `newman_watts_strogatz_graph` 语义一致的 Newman-Watts-Strogatz 小世界构建逻辑。
 
 实现步骤：
 
 ```text
-按 genome_index 构建环形邻域边
-按概率 p 为每个环形边源节点尝试添加一条随机长程边
+按 genome_index 构建 k-neighbor ring
+固定原始 ring edge 列表
+对每条原始 ring edge，以概率 p 为该边源节点添加一条随机长程边
+随机长程边不允许 self-loop，也不允许重复边
 使用 seed 固定随机数生成器，保证可复现
 ```
 

@@ -89,6 +89,13 @@ class Stage1Tests(unittest.TestCase):
         self.assertIn("average_shortest_path_length", result.metrics)
         self.assertGreater(len(result.edges), 0)
 
+    def test_small_world_matches_networkx_compatible_reference_metrics(self) -> None:
+        result = build_newman_watts_strogatz(n=45, k=12, p=0.2, seed=42, user_supplied_k=True)
+
+        self.assertEqual(len(result.edges), 327)
+        self.assertAlmostEqual(result.metrics["average_shortest_path_length"], 1.7242424242424241)
+        self.assertAlmostEqual(result.metrics["average_clustering"], 0.5514397449433569)
+
     def test_cpu_layout_prefers_four_threads_when_it_uses_same_total_cpu(self) -> None:
         layout = choose_cpu_layout(total_cpus=100, unfinished_job_count=100)
         self.assertEqual(layout.parallel_jobs, 25)

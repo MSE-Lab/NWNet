@@ -60,19 +60,18 @@ def build_newman_watts_strogatz(
     if n == 2:
         edge_set.add((0, 1))
     else:
-        half_k = adjusted_k // 2
-        for source in range(n):
-            for distance in range(1, half_k + 1):
-                target = (source + distance) % n
-                edge_set.add(_edge(source, target))
-
-        ring_edges = sorted(edge_set)
+        nodes = list(range(n))
+        edge_set, adjacency, ring_edges = _newman_watts_ring(n, adjusted_k)
         for source, _target in ring_edges:
             if rng.random() >= p:
                 continue
-            candidates = [node for node in range(n) if node != source and _edge(source, node) not in edge_set]
-            if candidates:
-                edge_set.add(_edge(source, rng.choice(candidates)))
+            target = rng.choice(nodes)
+            while target == source or _edge(source, target) in edge_set:
+                target = rng.choice(nodes)
+                if len(adjacency[source]) >= n - 1:
+                    break
+            else:
+                _add_edge(edge_set, adjacency, source, target)
 
     edges = sorted(edge_set)
     metrics = compute_graph_metrics(n, edges)
@@ -144,6 +143,39 @@ def connected_components(adjacency: dict[int, set[int]]) -> list[set[int]]:
 
 def _edge(a: int, b: int) -> tuple[int, int]:
     return (a, b) if a < b else (b, a)
+
+
+def _newman_watts_ring(n: int, k: int) -> tuple[set[tuple[int, int]], dict[int, list[int]], list[tuple[int, int]]]:
+    edge_set: set[tuple[int, int]] = set()
+    adjacency: dict[int, list[int]] = {node: [] for node in range(n)}
+    nodes = list(range(n))
+
+    for distance in range(1, k // 2 + 1):
+        targets = nodes[distance:] + nodes[:distance]
+        for source, target in zip(nodes, targets):
+            _add_edge(edge_set, adjacency, source, target)
+
+    return edge_set, adjacency, _edge_view_order(nodes, adjacency)
+
+
+def _add_edge(edge_set: set[tuple[int, int]], adjacency: dict[int, list[int]], source: int, target: int) -> None:
+    normalized = _edge(source, target)
+    if normalized in edge_set:
+        return
+    edge_set.add(normalized)
+    adjacency[source].append(target)
+    adjacency[target].append(source)
+
+
+def _edge_view_order(nodes: list[int], adjacency: dict[int, list[int]]) -> list[tuple[int, int]]:
+    seen: set[int] = set()
+    edges: list[tuple[int, int]] = []
+    for source in nodes:
+        seen.add(source)
+        for target in adjacency[source]:
+            if target not in seen:
+                edges.append((source, target))
+    return edges
 
 
 def _adjacency(n: int, edges: list[tuple[int, int]]) -> dict[int, set[int]]:

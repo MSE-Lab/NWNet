@@ -21,6 +21,8 @@ python -m nwnet run --input-dir <fasta_dir> --output-dir <output_dir>
 5. 过滤 hit 并生成初始蛋白相似性网络。
 6. 支持并行调度与断点续接。
 
+小世界网络构建使用与 NetworkX `newman_watts_strogatz_graph` 语义一致的 Newman-Watts-Strogatz 逻辑：先构建 `k` 邻域 ring，固定原始 ring edge 列表，然后对每条原始 ring edge 以概率 `p` 尝试添加一条不重复、非 self-loop 的随机长程边。
+
 ## 屏幕输出
 
 第一部分运行时会打印关键进度信息，包括：
