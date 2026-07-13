@@ -24,8 +24,8 @@ output/network_optimization/optimized_network.tsv
 第二部分完成以下工作：
 
 1. 读取第一部分生成的初始蛋白相似性网络。
-2. 合并无向重复边，保留最大权重。
-3. 按 `RBH / cutoff / global-best-hit` 生成基础网络。
+2. 保留第一部分的有向 hit 方向，用于真实 RBH 判断。
+3. 按 `RBH / cutoff / global-best-hit` 生成基础网络，并在筛选后合并为无向网络。
 4. 划分 connected components。
 5. 跳过过小 CC，并按 weighted degree 分层挑选代表序列。
 6. 使用代表序列做跨 CC 补边。
@@ -51,7 +51,7 @@ source_protein_index	target_protein_index	final_weight
 第二部分运行时会打印关键进度信息，包括：
 
 - 读取的 `proteins.tsv` 和初始网络路径。
-- 蛋白记录数、初始边数、无向去重后的边数。
+- 蛋白记录数、初始有向边数、无向去重后的边数。
 - 基础网络处理方法：`RBH / cutoff / global-best-hit`。
 - 基础网络边数和 connected component 数量。
 - CC 划分细分耗时：BFS connected components、CC edge counts、connected component metrics 写出。
@@ -84,13 +84,15 @@ RBH 规则：
 
 - 每个蛋白对每个目标基因组分别找 best hit。
 - 并列最高 `weight` 的 hits 全部保留。
-- 双向都在对方 best hit 集合中时保留该边。
+- 只有 `A -> B` 和 `B -> A` 两个真实方向都在对方 best hit 集合中时保留该边。
+- RBH 判断完成后，保留边会合并为无向边；如果两个方向权重不同，保留最大权重。
 
 Global best hit：
 
 1. 先运行 RBH。
 2. 使用 RBH 边中的最低 `weight` 作为全局阈值。
-3. 保留所有 `weight >= global_threshold` 的边。
+3. 保留所有 `weight >= global_threshold` 的有向边。
+4. 最后合并为无向边，重复边保留最大权重。
 
 ## 代表序列与补边
 
@@ -302,7 +304,7 @@ python -m unittest discover -s tests -v
 结果：
 
 ```text
-Ran 25 tests
+Ran 26 tests
 OK
 ```
 
@@ -310,3 +312,4 @@ OK
 
 - Cross-CC all-to-all 只生成代表序列直接支持的 CC pair。
 - 不再将同一个 meta-component 内所有 CC 两两展开。
+- RBH 必须依赖真实双向 hit；单向 hit 不会被错误当成 RBH。

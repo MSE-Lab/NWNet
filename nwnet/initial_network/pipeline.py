@@ -114,7 +114,11 @@ def run_pipeline(parameters: InitialNetworkParameters) -> dict[str, object]:
 
 def make_jobs(genomes: list[GenomeRecord], genome_edges: list[tuple[int, int]]) -> list[ComparisonJob]:
     genome_by_index = {genome.genome_index: genome for genome in genomes}
-    return [ComparisonJob(genome_by_index[source], genome_by_index[target]) for source, target in genome_edges]
+    jobs: list[ComparisonJob] = []
+    for source, target in genome_edges:
+        jobs.append(ComparisonJob(genome_by_index[source], genome_by_index[target]))
+        jobs.append(ComparisonJob(genome_by_index[target], genome_by_index[source]))
+    return jobs
 
 
 def select_pending_jobs(
@@ -148,6 +152,7 @@ def run_jobs(
 ) -> None:
     protein_by_id = protein_lookup(proteins)
     alignment_parameters = make_alignment_parameters(parameters)
+    database_cache = prepare_subject_databases(parameters, backend, jobs)
     with ThreadPoolExecutor(max_workers=parallel_jobs) as executor:
         futures = [
             executor.submit(
@@ -158,6 +163,7 @@ def run_jobs(
                 protein_by_id,
                 threads_per_job,
                 alignment_parameters,
+                database_cache,
             )
             for job in jobs
         ]
@@ -176,18 +182,30 @@ def run_one_job(
     protein_by_id: dict[str, ProteinRecord],
     threads: int,
     parameters: dict[str, object],
+    database_cache: dict[int, Path],
 ) -> None:
     path = job_dir(alignments_dir, job)
     ensure_dir(path)
     started_at = utc_now()
     try:
-        raw_hits = backend.search(
-            job.source.fasta_path,
-            job.target.fasta_path,
-            path,
-            threads=threads,
-            evalue=float(parameters["max_evalue"]),
-        )
+        raw_hits_path = path / "raw_hits.tsv"
+        if job.target.genome_index in database_cache and hasattr(backend, "search_prebuilt"):
+            raw_hits = backend.search_prebuilt(
+                job.source.fasta_path,
+                job.target.fasta_path,
+                database_cache[job.target.genome_index],
+                raw_hits_path,
+                threads=threads,
+                evalue=float(parameters["max_evalue"]),
+            )
+        else:
+            raw_hits = backend.search(
+                job.source.fasta_path,
+                job.target.fasta_path,
+                path,
+                threads=threads,
+                evalue=float(parameters["max_evalue"]),
+            )
         hits = parse_backend_hits(
             raw_hits,
             protein_by_id,
@@ -203,6 +221,30 @@ def run_one_job(
     except Exception as exc:
         write_failed_status(path, job, backend.name, parameters, started_at, str(exc))
         raise
+
+
+def prepare_subject_databases(
+    parameters: InitialNetworkParameters,
+    backend: SearchBackend,
+    jobs: list[ComparisonJob],
+) -> dict[int, Path]:
+    if backend.name != "diamond" or not hasattr(backend, "make_database"):
+        return {}
+    subject_genomes = sorted(
+        {job.target.genome_index: job.target for job in jobs}.values(),
+        key=lambda genome: genome.genome_index,
+    )
+    if not subject_genomes:
+        return {}
+    database_dir = parameters.output_dir / "alignments" / "databases" / "diamond"
+    ensure_dir(database_dir)
+    log(f"Preparing DIAMOND genome databases: {len(subject_genomes)}")
+    database_cache: dict[int, Path] = {}
+    for genome in subject_genomes:
+        db_prefix = database_dir / f"genome_{genome.genome_index}"
+        backend.make_database(genome.fasta_path, db_prefix)
+        database_cache[genome.genome_index] = db_prefix
+    return database_cache
 
 
 def merge_completed_hits(

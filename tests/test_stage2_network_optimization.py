@@ -33,17 +33,29 @@ class Stage2Tests(unittest.TestCase):
         edges = [
             EdgeRecord(0, 2, 0.9),
             EdgeRecord(0, 3, 0.9),
+            EdgeRecord(2, 0, 0.9),
+            EdgeRecord(3, 0, 0.9),
             EdgeRecord(1, 2, 0.2),
             EdgeRecord(1, 3, 0.8),
         ]
         rbh = apply_base_filter(edges, proteins, "rbh", min_weight=0.2)
         self.assertEqual({edge.key() for edge in rbh}, {(0, 2), (0, 3)})
 
+    def test_rbh_rejects_one_way_hits(self) -> None:
+        proteins = _proteins([0, 1])
+        edges = [EdgeRecord(0, 1, 0.9)]
+
+        rbh = apply_base_filter(edges, proteins, "rbh", min_weight=0.2)
+
+        self.assertEqual(rbh, [])
+
     def test_global_best_hit_uses_minimum_rbh_weight_as_threshold(self) -> None:
         proteins = _proteins([0, 0, 1, 1, 1])
         edges = [
             EdgeRecord(0, 2, 0.9),
+            EdgeRecord(2, 0, 0.9),
             EdgeRecord(1, 3, 0.6),
+            EdgeRecord(3, 1, 0.6),
             EdgeRecord(0, 4, 0.7),
             EdgeRecord(1, 2, 0.1),
         ]

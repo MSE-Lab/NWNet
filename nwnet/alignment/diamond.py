@@ -18,6 +18,17 @@ class DiamondBackend(SearchBackend):
         ensure_dir(work_dir)
         db_prefix = work_dir / "subject"
         raw_hits = work_dir / "raw_hits.tsv"
+        return self.search_prebuilt(query_fasta, subject_fasta, db_prefix, raw_hits, threads, evalue)
+
+    def search_prebuilt(
+        self,
+        query_fasta: Path,
+        subject_fasta: Path,
+        db_prefix: Path,
+        raw_hits: Path,
+        threads: int,
+        evalue: float,
+    ) -> Path:
         self.make_database(subject_fasta, db_prefix)
         try:
             return self.search_database(query_fasta, db_prefix, raw_hits, threads, evalue)

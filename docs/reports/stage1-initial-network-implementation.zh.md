@@ -17,7 +17,7 @@ python -m nwnet run --input-dir <fasta_dir> --output-dir <output_dir>
 1. 读取按基因组组织的蛋白 FASTA 文件。
 2. 生成整数 ID 映射。
 3. 构建小世界基因组比较网络。
-4. 对小世界网络中有连接的基因组对进行蛋白 hit 计算。
+4. 对小世界网络中有连接的基因组对进行双向蛋白 hit 计算。
 5. 过滤 hit 并生成初始蛋白相似性网络。
 6. 支持并行调度与断点续接。
 
@@ -106,6 +106,9 @@ output/
     genome_edges.tsv
     genome_network_metrics.json
   alignments/
+    databases/
+      diamond/
+        genome_0.dmnd
     <genome_i>__<genome_j>/
       hits.tsv
       status.json
@@ -124,6 +127,17 @@ protein_index	protein_id	genome_index	genome_id	local_protein_id
 `protein_sequences.faa` 会保留，作为后续第二部分按 `protein_index` 提取代表序列的统一序列来源。
 
 `genome_fastas/` 中保存每个基因组的规范化 FASTA。第一部分实际比对时使用这些规范化 FASTA，保证外部比对工具输出的 query/subject ID 与内部 `protein_id` 完全一致。
+
+小世界网络中的一条基因组连接会展开为两个有向比对任务：
+
+```text
+genome_i -> genome_j
+genome_j -> genome_i
+```
+
+因此 `alignments/<genome_i>__<genome_j>/hits.tsv` 保留真实 query/subject 方向，后续 RBH 会基于这些有向 hit 判断，不再用单向结果推断反向 best hit。
+
+当 `--align-method diamond` 时，第一部分会在 `output/alignments/databases/diamond/` 为每个作为 subject 的基因组缓存一个 DIAMOND 数据库。同一个 subject genome 被多个查询任务使用时会复用数据库，减少双向比对带来的重复建库开销。
 
 `initial_protein_network.tsv` 字段：
 
@@ -160,7 +174,7 @@ nwnet/parameters.py
 
 断点续接行为：
 
-- 默认跳过已经 `done` 且与本次运行参数一致的任务。
+- 默认跳过已经 `done` 且与本次运行参数一致的有向任务。
 - 复用任务时会校验 genome-pair、`align_method`、`min_identity`、`min_coverage`、`max_evalue` 和 `weighting`。
 - 如果修改了上述任一参数，旧 `hits.tsv` 会被视为过期并重新运行。
 - failed / incomplete / missing 的任务会继续运行。
@@ -214,6 +228,6 @@ python -m unittest discover -s tests -v
 结果：
 
 ```text
-Ran 25 tests
+Ran 26 tests
 OK
 ```

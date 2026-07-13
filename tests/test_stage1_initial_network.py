@@ -148,11 +148,12 @@ class Stage1Tests(unittest.TestCase):
                     InitialNetworkParameters(input_dir=input_dir, output_dir=output_dir, cpus=4, k=1, min_coverage=0.3)
                 )
 
-            self.assertEqual(summary["initial_edge_count"], 1)
+            self.assertEqual(summary["initial_edge_count"], 2)
             self.assertEqual(resumed["pending_job_count"], 0)
-            self.assertEqual(changed_parameters["pending_job_count"], 1)
-            self.assertEqual(fake_backend.search_calls, 2)
+            self.assertEqual(changed_parameters["pending_job_count"], 2)
+            self.assertEqual(fake_backend.search_calls, 4)
             self.assertTrue(is_job_complete(output_dir / "alignments" / "0__1"))
+            self.assertTrue(is_job_complete(output_dir / "alignments" / "1__0"))
             network = output_dir / "initial_network" / "initial_protein_network.tsv"
             self.assertIn("source_protein_index", network.read_text(encoding="utf-8"))
             self.assertIn("0\t1\t0.45", network.read_text(encoding="utf-8"))
@@ -199,7 +200,7 @@ class Stage1Tests(unittest.TestCase):
                     )
                 )
 
-            self.assertEqual(summary["initial_network"]["initial_edge_count"], 1)
+            self.assertEqual(summary["initial_network"]["initial_edge_count"], 2)
             self.assertEqual(summary["network_optimization"]["optimized_edge_count"], 1)
             self.assertEqual(summary["mcl"]["cluster_count"], 1)
             self.assertEqual(summary["orthogroups"]["orthogroup_count"], 1)

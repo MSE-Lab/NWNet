@@ -27,13 +27,13 @@ def apply_base_filter(
     if method == "rbh":
         return filter_rbh(edges, proteins)
     if method == "cutoff":
-        return [edge for edge in edges if edge.weight >= min_weight]
+        return deduplicate_undirected_edges([edge for edge in edges if edge.weight >= min_weight])
     if method == "global-best-hit":
         rbh_edges = filter_rbh(edges, proteins)
         if not rbh_edges:
             return []
         threshold = min(edge.weight for edge in rbh_edges)
-        return [edge for edge in edges if edge.weight >= threshold]
+        return deduplicate_undirected_edges([edge for edge in edges if edge.weight >= threshold])
     raise ValueError(f"Unsupported network_method: {method}")
 
 
@@ -42,10 +42,8 @@ def filter_rbh(edges: list[EdgeRecord], proteins: dict[int, ProteinInfo]) -> lis
     directed_hits: dict[tuple[int, int], set[int]] = defaultdict(set)
 
     for edge in edges:
-        source_genome = proteins[edge.source].genome_index
         target_genome = proteins[edge.target].genome_index
         _record_best(edge.source, edge.target, target_genome, edge.weight, best_weight, directed_hits)
-        _record_best(edge.target, edge.source, source_genome, edge.weight, best_weight, directed_hits)
 
     retained: list[EdgeRecord] = []
     for edge in edges:
@@ -56,7 +54,7 @@ def filter_rbh(edges: list[EdgeRecord], proteins: dict[int, ProteinInfo]) -> lis
             and edge.source in directed_hits[(edge.target, source_genome)]
         ):
             retained.append(edge)
-    return retained
+    return deduplicate_undirected_edges(retained)
 
 
 def _record_best(
@@ -74,4 +72,3 @@ def _record_best(
         directed_hits[key] = {target}
     elif weight == current:
         directed_hits[key].add(target)
-

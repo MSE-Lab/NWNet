@@ -137,8 +137,9 @@ nwnet/initial_network/
 - 生成 `genomes.tsv`、`proteins.tsv`、`protein_sequences.faa`。
 - 生成每个基因组的规范化 FASTA，供外部比对工具使用。
 - 构建小世界基因组网络。
-- 执行基因组对比对任务。
-- 支持断点续接；复用 `hits.tsv` 前会校验 `status.json`、基因组对、比对方法以及过滤/权重参数，避免参数变化后误用旧结果。
+- 执行基因组对双向比对任务；小世界网络中的一条基因组连接会展开为两个有向 comparison job。
+- 使用 DIAMOND 时缓存 genome-level subject 数据库，减少双向比对中的重复建库开销。
+- 支持断点续接；复用 `hits.tsv` 前会校验 `status.json`、有向基因组对、比对方法以及过滤/权重参数，避免参数变化后误用旧结果。
 - 输出 `initial_protein_network.tsv`。
 
 输出结构：
@@ -155,6 +156,9 @@ output/
     genome_edges.tsv
     genome_network_metrics.json
   alignments/
+    databases/
+      diamond/
+        genome_0.dmnd
     <genome_i>__<genome_j>/
       hits.tsv
       status.json
@@ -182,8 +186,8 @@ nwnet/network_optimization/
 职责：
 
 - 读取第一部分的初始网络。
-- 合并无向重复边。
-- 执行 `RBH / cutoff / global-best-hit`。
+- 保留第一部分有向 hit 方向，用于真实 RBH 判断。
+- 执行 `RBH / cutoff / global-best-hit`，筛选后合并为无向基础网络。
 - 划分 connected components。
 - 选择代表序列。
 - 使用代表序列补边。

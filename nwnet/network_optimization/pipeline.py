@@ -39,7 +39,7 @@ def run_pipeline(parameters: NetworkOptimizationParameters) -> dict[str, object]
     deduplicated = deduplicate_undirected_edges(initial_edges)
     log(f"Deduplicated undirected edges: {len(deduplicated)}")
     log(f"Base network method: {parameters.network_method}")
-    base_edges = apply_base_filter(deduplicated, proteins, parameters.network_method, parameters.min_weight)
+    base_edges = apply_base_filter(initial_edges, proteins, parameters.network_method, parameters.min_weight)
     log(f"Base network edges: {len(base_edges)}")
 
     output_dir = parameters.output_dir
