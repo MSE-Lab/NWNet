@@ -5,6 +5,7 @@ from pathlib import Path
 
 from nwnet.core.io_utils import ensure_dir, write_json, write_tsv
 from nwnet.core.progress import log, progress_bar, stage
+from nwnet.core.scheduler import choose_cpu_layout
 from nwnet.parameters import MclParameters
 
 from .adaptive import CcMclDecision, decide_cc_action
@@ -33,7 +34,9 @@ def run_global_pipeline(parameters: MclParameters, edges: list[MclEdge]) -> dict
     output_dir = parameters.output_dir / "global"
     ensure_dir(parameters.output_dir / "metrics")
     ensure_dir(output_dir)
-    clusters = run_mcl(edges, output_dir, parameters.mcl_executable, parameters.inflation)
+    mcl_threads = max(1, parameters.cpus)
+    log(f"Global MCL threads: {mcl_threads}")
+    clusters = run_mcl(edges, output_dir, parameters.mcl_executable, parameters.inflation, threads=mcl_threads)
     log(f"Global MCL inflation: {parameters.inflation}")
     log(f"Global MCL clusters: {len(clusters)}")
     write_clusters(output_dir / "clusters.tsv", clusters)
@@ -44,6 +47,7 @@ def run_global_pipeline(parameters: MclParameters, edges: list[MclEdge]) -> dict
             "mcl_mode": "global",
             "inflation": parameters.inflation,
             "mcl_executable": parameters.mcl_executable,
+            "mcl_threads": mcl_threads,
         },
     )
     write_metrics(parameters, edges, clusters, [], mode="global")
@@ -123,12 +127,24 @@ def run_adaptive_pipeline(parameters: MclParameters, edges: list[MclEdge]) -> di
             if parameters.force or not is_job_complete(job_dir(jobs_dir, decision.cc_id))
         ]
         log(f"Adaptive MCL pending jobs: {len(pending)}/{len(runnable)}")
-        max_workers = min(parameters.cpus, len(pending)) if pending else 0
-        if max_workers:
-            log(f"Running adaptive MCL jobs: pending={len(pending)}, parallel_jobs={max_workers}")
-            with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        layout = choose_cpu_layout(parameters.cpus, len(pending), max_threads_per_job=parameters.cpus)
+        if layout.parallel_jobs:
+            log(
+                "Adaptive MCL CPU layout: "
+                f"parallel_jobs={layout.parallel_jobs}, "
+                f"threads_per_job={layout.threads_per_job}, "
+                f"used_cpus={layout.used_cpus}"
+            )
+            with ThreadPoolExecutor(max_workers=layout.parallel_jobs) as executor:
                 futures = [
-                    executor.submit(run_one_adaptive_job, parameters, decision, cc_edges, jobs_dir)
+                    executor.submit(
+                        run_one_adaptive_job,
+                        parameters,
+                        decision,
+                        cc_edges,
+                        jobs_dir,
+                        layout.threads_per_job,
+                    )
                     for decision, cc_edges in pending
                 ]
                 completed = 0
@@ -158,6 +174,7 @@ def run_adaptive_pipeline(parameters: MclParameters, edges: list[MclEdge]) -> di
             "inflation": parameters.inflation,
             "inflation_min": parameters.inflation_min,
             "inflation_max": parameters.inflation_max,
+            "mcl_max_threads_per_job": parameters.cpus,
         },
     )
     write_adaptive_cc_metrics(metrics_dir / "adaptive_cc_metrics.tsv", decisions)
@@ -197,6 +214,7 @@ def run_one_adaptive_job(
     decision: CcMclDecision,
     edges: list[MclEdge],
     jobs_dir: Path,
+    threads: int,
 ) -> None:
     path = job_dir(jobs_dir, decision.cc_id)
     ensure_dir(path)
@@ -211,10 +229,11 @@ def run_one_adaptive_job(
             "community_count": decision.community_count,
             "inflation": decision.inflation,
             "mcl_action": decision.mcl_action,
+            "mcl_threads": threads,
         },
     )
     try:
-        clusters = run_mcl(edges, path, parameters.mcl_executable, decision.inflation)
+        clusters = run_mcl(edges, path, parameters.mcl_executable, decision.inflation, threads=threads)
         write_clusters(path / "clusters.tsv", clusters)
         write_done_status(path, decision.cc_id, decision.inflation, decision.mcl_action, len(clusters))
     except Exception as exc:
@@ -262,6 +281,7 @@ def write_metrics(
             "inflation": parameters.inflation,
             "inflation_min": parameters.inflation_min,
             "inflation_max": parameters.inflation_max,
+            "cpus": parameters.cpus,
             "skip_small_cc_count": sum(1 for decision in decisions if decision.mcl_action == "skip_small_cc"),
             "default_inflation_cc_count": sum(1 for decision in decisions if decision.mcl_action == "default_inflation"),
             "adaptive_inflation_cc_count": sum(1 for decision in decisions if decision.mcl_action == "adaptive_inflation"),

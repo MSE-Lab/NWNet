@@ -40,7 +40,8 @@ output/mcl/adaptive/clusters.tsv
 5. 大 CC 使用 igraph Louvain 模块度分析。
 6. 根据模块度和密度决定 adaptive inflation。
 7. adaptive MCL job 支持断点续接。
-8. 输出整数 ID 聚类结果，供第四部分 orthogroup 输出使用。
+8. 外部 MCL 调用支持 `-te <threads>` 多线程。
+9. 输出整数 ID 聚类结果，供第四部分 orthogroup 输出使用。
 
 第三部分固定使用 `igraph` 执行 Louvain 社区检测：
 
@@ -60,11 +61,11 @@ igraph>=0.11
 
 - 读取的 `optimized_network.tsv` 路径。
 - MCL 输入边数和 MCL 模式。
-- Global MCL 的 inflation、cluster 数和输出路径。
+- Global MCL 的线程数、inflation、cluster 数和输出路径。
 - Adaptive MCL 的 connected component 数量和小 CC 阈值。
 - 大 CC Louvain 决策分析进度条，例如 `[2026-07-10 21:35:12] Adaptive large CC analysis: [##########--------------------] 1000/4809 ( 20.8%)`。
 - CC 决策汇总数量：`skip_small / default_inflation / adaptive_inflation`。
-- adaptive MCL 需要外部 MCL 的任务数、待运行任务数和并行任务数。
+- adaptive MCL 需要外部 MCL 的任务数、待运行任务数和 CPU 布局。
 - adaptive MCL job 进度条，例如 `[2026-07-10 21:35:12] Adaptive MCL: [#####-------------------------] 5/30 ( 16.7%)`。
 - 最终输出 cluster 数和 `clusters.tsv` 路径。
 
@@ -88,6 +89,18 @@ Global MCL 会直接对整个优化网络运行外部 `mcl`：
 
 ```text
 mcl input_network.tsv --abc -I <inflation> -o mcl_output.txt
+```
+
+实际命令会使用 MCL 自带线程参数：
+
+```text
+mcl input_network.tsv --abc -I <inflation> -te <threads> -o mcl_output.txt
+```
+
+Global MCL 中：
+
+```text
+threads = --cpus
 ```
 
 默认 inflation：
@@ -159,6 +172,31 @@ parallel_jobs = min(--cpus, large_cc_count)
 ```
 
 如果 `--cpus` 小于 1，则至少使用 1 个 worker。
+
+需要外部 MCL 的 adaptive CC job 会使用 CPU 自动调度：
+
+```text
+parallel_jobs * threads_per_job <= --cpus
+```
+
+例如：
+
+```text
+--cpus 16, pending MCL jobs = 4  ->  parallel_jobs=4, threads_per_job=4
+--cpus 16, pending MCL jobs = 1  ->  parallel_jobs=1, threads_per_job=16
+```
+
+每个外部 MCL job 都会以：
+
+```text
+mcl ... -te <threads_per_job>
+```
+
+运行。屏幕日志会输出：
+
+```text
+Adaptive MCL CPU layout: parallel_jobs=<n>, threads_per_job=<t>, used_cpus=<n*t>
+```
 
 ## Adaptive Inflation
 
@@ -287,7 +325,7 @@ python -m unittest discover -s tests -v
 结果：
 
 ```text
-Ran 26 tests
+Ran 28 tests
 OK
 ```
 
@@ -298,3 +336,5 @@ OK
 - igraph Louvain 模块度可识别松散双模块结构。
 - 小 CC 跳过 MCL 并直接输出 cluster。
 - adaptive pipeline 可在不调用外部 MCL 的情况下输出小 CC clusters。
+- MCL runner 会向外部 `mcl` 命令传递 `-te <threads>`。
+- Global MCL 会使用 `--cpus` 作为 MCL 线程数。

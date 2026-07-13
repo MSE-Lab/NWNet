@@ -10,6 +10,7 @@ from unittest.mock import patch
 from nwnet.mcl.adaptive import adaptive_inflation, decide_cc_action
 from nwnet.mcl.graph_io import MclEdge, read_clusters
 from nwnet.mcl.louvain import density, louvain_communities, modularity
+from nwnet.mcl.mcl_runner import run_mcl
 from nwnet.mcl.pipeline import run_pipeline
 from nwnet.parameters import MclParameters
 
@@ -79,6 +80,50 @@ class Stage3Tests(unittest.TestCase):
             self.assertEqual(clusters, [[0, 1], [2, 3]])
             self.assertTrue((output_dir / "metrics" / "adaptive_cc_metrics.tsv").exists())
             self.assertTrue((output_dir / "metrics" / "mcl_metrics.json").exists())
+
+    def test_mcl_runner_passes_thread_count(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def fake_run(command, text, capture_output, check):
+                output_path = Path(command[command.index("-o") + 1])
+                output_path.write_text("0 1\n", encoding="utf-8")
+                return types.SimpleNamespace(returncode=0, stderr="", stdout="")
+
+            with patch("subprocess.run", side_effect=fake_run) as run:
+                clusters = run_mcl([MclEdge(0, 1, 1.0)], root, "mcl", 1.2, threads=6)
+
+            command = run.call_args.args[0]
+            self.assertEqual(clusters, [[0, 1]])
+            self.assertIn("-te", command)
+            self.assertEqual(command[command.index("-te") + 1], "6")
+
+    def test_global_pipeline_uses_cpus_as_mcl_threads(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            network = root / "optimized_network.tsv"
+            output_dir = root / "mcl"
+            network.write_text(
+                "source_protein_index\ttarget_protein_index\tfinal_weight\n"
+                "0\t1\t0.5\n",
+                encoding="utf-8",
+            )
+
+            with (
+                patch("nwnet.mcl.pipeline.check_mcl_available"),
+                patch("nwnet.mcl.pipeline.run_mcl", return_value=[[0, 1]]) as mocked_run_mcl,
+            ):
+                summary = run_pipeline(
+                    MclParameters(
+                        input_network=network,
+                        output_dir=output_dir,
+                        mcl_mode="global",
+                        cpus=8,
+                    )
+                )
+
+            self.assertEqual(summary["cluster_count"], 1)
+            self.assertEqual(mocked_run_mcl.call_args.kwargs["threads"], 8)
 
 
 if __name__ == "__main__":

@@ -16,17 +16,20 @@ def check_mcl_available(executable: str) -> None:
         raise MclUnavailableError(f"MCL executable not found: {executable}")
 
 
-def run_mcl(edges: list[MclEdge], work_dir: Path, executable: str, inflation: float) -> list[list[int]]:
+def run_mcl(edges: list[MclEdge], work_dir: Path, executable: str, inflation: float, threads: int = 1) -> list[list[int]]:
     work_dir.mkdir(parents=True, exist_ok=True)
     input_path = work_dir / "input_network.tsv"
     raw_output_path = work_dir / "mcl_output.txt"
     write_mcl_abc(input_path, edges)
+    mcl_threads = max(1, threads)
     command = [
         executable,
         str(input_path),
         "--abc",
         "-I",
         str(inflation),
+        "-te",
+        str(mcl_threads),
         "-o",
         str(raw_output_path),
     ]
@@ -47,4 +50,3 @@ def parse_mcl_output(path: Path) -> list[list[int]]:
             clusters.append(sorted(int(token) for token in line.split()))
     clusters.sort(key=lambda cluster: (-len(cluster), cluster[0] if cluster else -1))
     return clusters
-

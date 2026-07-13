@@ -247,7 +247,7 @@ nwnet/mcl/
 - 小 CC 直接作为 cluster。
 - 大 CC 使用 igraph Louvain 计算 modularity。
 - 根据 density 计算 adaptive inflation。
-- 并行运行 CC-level MCL job。
+- 并行运行 CC-level MCL job，并向外部 MCL 传递 `-te <threads>`。
 - 支持 adaptive MCL 断点续接。
 
 第三部分固定依赖：
