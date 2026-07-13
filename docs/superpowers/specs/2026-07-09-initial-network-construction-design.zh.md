@@ -49,10 +49,10 @@ GCA_002494365.2|ORF_00008
 >tr|A0A000|EXAMPLE Unreviewed protein ...
 ```
 
-这类 header 中的 `sp` / `tr` 不是基因组 ID。程序使用 FASTA 文件名去掉 `.fasta`、`.faa` 或 `.fa` 后缀后的部分作为 `genome_id`，并生成唯一蛋白 ID：
+这类 header 中的 `sp` / `tr` 不是基因组 ID。程序使用 FASTA 文件名去掉 `.fasta`、`.faa` 或 `.fa` 后缀后的部分作为 `genome_id`，并使用 accession 作为 `protein_id`：
 
 ```text
-<file_stem>|<original_header_id>
+<accession>
 ```
 
 例如 `UP000000425_122586.fasta` 中的：
@@ -64,7 +64,7 @@ GCA_002494365.2|ORF_00008
 会映射为：
 
 ```text
-UP000000425_122586|sp|P14835|PSBH_SYNY3
+P14835
 ```
 
 ## ID 映射
@@ -87,7 +87,8 @@ protein_index	protein_id	genome_index	genome_id	local_protein_id
 
 规则：
 
-- `protein_id` 是完整的 `genome_id|local_protein_id` 字符串。
+- 对 `genome_id|local_protein_id` 格式，`protein_id` 是完整的 `genome_id|local_protein_id` 字符串。
+- 对 UniProt/accession 格式，`protein_id` 是 accession，例如 `P14835`。
 - `protein_index` 在所有基因组范围内全局唯一。
 - 内部网络文件使用整数 ID。
 - 最终 orthogroup 输出时，再将整数 ID 映射回完整蛋白 ID。

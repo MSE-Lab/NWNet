@@ -131,7 +131,7 @@ nwnet/initial_network/
 职责：
 
 - 解析按基因组组织的蛋白 FASTA。
-- 兼容 `genome_id|local_protein_id` 与 UniProt `sp|...` / `tr|...` header。
+- 兼容 `genome_id|local_protein_id` 与 UniProt `sp|...` / `tr|...` header；前者保留完整 `genome_id|local_protein_id`，后者使用 accession 作为 `protein_id`。
 - 生成 `genomes.tsv`、`proteins.tsv`、`protein_sequences.faa`。
 - 生成每个基因组的规范化 FASTA，供外部比对工具使用。
 - 构建小世界基因组网络。
@@ -187,7 +187,7 @@ nwnet/network_optimization/
 - 使用代表序列补边。
 - 构建 CC meta-graph。
 - 仅对代表序列直接连接支持的 CC pair 执行跨 CC all-to-all 补边。
-- 缓存参与补边的 CC FASTA；使用 DIAMOND 时缓存并复用 CC 数据库。
+- 缓存参与补边的 CC FASTA；使用 DIAMOND 时缓存并复用 CC 数据库，且可在 FASTA 更新或数据库损坏时自动重建。
 - 使用 Jaccard 修饰边权。
 - 输出 `optimized_network.tsv`。
 

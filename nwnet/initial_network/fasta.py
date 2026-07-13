@@ -81,7 +81,7 @@ def infer_genome_and_protein_ids(fasta_path: Path, raw_ids: list[str]) -> tuple[
         return genome_id, [(raw_id, local_id) for raw_id, (_prefix, local_id) in zip(raw_ids, split_ids)]
 
     genome_id = fasta_path.stem
-    return genome_id, [(f"{genome_id}|{raw_id}", raw_id) for raw_id in raw_ids]
+    return genome_id, [_normalize_accession_id(genome_id, raw_id) for raw_id in raw_ids]
 
 
 def build_records(fasta_files: Iterable[Path]) -> tuple[list[GenomeRecord], list[ProteinRecord]]:
@@ -123,3 +123,11 @@ def _split_optional(protein_id: str) -> tuple[str | None, str]:
             f"Protein ID '{protein_id}' must not contain empty fields around '|'."
         )
     return prefix, local_protein_id
+
+
+def _normalize_accession_id(genome_id: str, raw_id: str) -> tuple[str, str]:
+    fields = raw_id.split("|")
+    if len(fields) >= 3 and fields[0] in UNIPROT_DATABASE_PREFIXES and fields[1]:
+        accession = fields[1]
+        return accession, accession
+    return f"{genome_id}|{raw_id}", raw_id

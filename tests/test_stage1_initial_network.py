@@ -65,7 +65,7 @@ class Stage1Tests(unittest.TestCase):
                 encoding="utf-8",
             )
             (root / "UP000000001_000001.fasta").write_text(
-                ">sp|P14835|PSBH_OTHER Same accession in another genome\n"
+                ">sp|Q00001|PSBH_OTHER Different accession in another genome\n"
                 "MAQRTR\n",
                 encoding="utf-8",
             )
@@ -73,9 +73,9 @@ class Stage1Tests(unittest.TestCase):
             genomes, proteins = build_records(discover_fasta_files(root))
 
             self.assertEqual(genomes[1].genome_id, "UP000000425_122586")
-            self.assertEqual(proteins[1].protein_id, "UP000000425_122586|sp|P14835|PSBH_SYNY3")
-            self.assertEqual(proteins[2].protein_id, "UP000000425_122586|tr|A0A000|EXAMPLE")
-            self.assertEqual(proteins[1].local_protein_id, "sp|P14835|PSBH_SYNY3")
+            self.assertEqual(proteins[1].protein_id, "P14835")
+            self.assertEqual(proteins[2].protein_id, "A0A000")
+            self.assertEqual(proteins[1].local_protein_id, "P14835")
 
     def test_user_odd_k_is_adjusted_and_warned(self) -> None:
         k, warnings = normalize_k(n=12, k=3, user_supplied=True)

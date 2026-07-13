@@ -16,15 +16,27 @@ class DiamondBackend(SearchBackend):
 
     def search(self, query_fasta: Path, subject_fasta: Path, work_dir: Path, threads: int, evalue: float) -> Path:
         ensure_dir(work_dir)
-        db_prefix = work_dir / "subject.dmnd"
+        db_prefix = work_dir / "subject"
         raw_hits = work_dir / "raw_hits.tsv"
         self.make_database(subject_fasta, db_prefix)
-        return self.search_database(query_fasta, db_prefix, raw_hits, threads, evalue)
+        try:
+            return self.search_database(query_fasta, db_prefix, raw_hits, threads, evalue)
+        except RuntimeError as exc:
+            if not _is_invalid_database_error(str(exc)):
+                raise
+            db_path = db_prefix.with_suffix(".dmnd")
+            if db_path.exists():
+                db_path.unlink()
+            self.make_database(subject_fasta, db_prefix)
+            return self.search_database(query_fasta, db_prefix, raw_hits, threads, evalue)
 
     def make_database(self, subject_fasta: Path, db_prefix: Path) -> None:
         ensure_dir(db_prefix.parent)
-        if db_prefix.with_suffix(".dmnd").exists():
+        db_path = db_prefix.with_suffix(".dmnd")
+        if db_path.exists() and db_path.stat().st_mtime >= subject_fasta.stat().st_mtime:
             return
+        if db_path.exists():
+            db_path.unlink()
         run_command(["diamond", "makedb", "--in", str(subject_fasta), "--db", str(db_prefix)])
 
     def search_database(self, query_fasta: Path, db_prefix: Path, raw_hits: Path, threads: int, evalue: float) -> Path:
@@ -56,3 +68,8 @@ class DiamondBackend(SearchBackend):
             ]
         )
         return raw_hits
+
+
+def _is_invalid_database_error(message: str) -> bool:
+    normalized = message.lower()
+    return "not a diamond database" in normalized or "database file is not a diamond database" in normalized

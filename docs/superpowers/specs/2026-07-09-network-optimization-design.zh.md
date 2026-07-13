@@ -468,7 +468,7 @@ output/network_optimization/cc_databases/diamond/
 ```
 
 - 每个参与补边的 CC 只提取并写出一次 FASTA。
-- 使用 DIAMOND 时，每个作为 subject 的 CC 只建一次数据库，并被多个 CC-pair job 复用。
+- 使用 DIAMOND 时，每个作为 subject 的 CC 只建一次数据库，并被多个 CC-pair job 复用；如果 FASTA 更新或 DIAMOND 报告数据库损坏，程序会删除旧库并自动重建。
 
 ## Jaccard 权重优化
 
