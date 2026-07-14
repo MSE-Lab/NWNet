@@ -28,14 +28,8 @@ def apply_base_filter(
         return filter_rbh(edges, proteins)
     if method == "cutoff":
         return deduplicate_undirected_edges([edge for edge in edges if edge.weight >= min_weight])
-    if method == "global-best-hit":
-        rbh_edges = filter_rbh(edges, proteins)
-        if not rbh_edges:
-            return []
-        threshold = min(edge.weight for edge in rbh_edges)
-        return deduplicate_undirected_edges([edge for edge in edges if edge.weight >= threshold])
-    if method == "orthofinder":
-        return filter_orthofinder_like(edges, proteins)
+    if method == "GBR":
+        return filter_gbr(edges, proteins)
     raise ValueError(f"Unsupported network_method: {method}")
 
 
@@ -59,7 +53,7 @@ def filter_rbh(edges: list[EdgeRecord], proteins: dict[int, ProteinInfo]) -> lis
     return deduplicate_undirected_edges(retained)
 
 
-def filter_orthofinder_like(edges: list[EdgeRecord], proteins: dict[int, ProteinInfo]) -> list[EdgeRecord]:
+def filter_gbr(edges: list[EdgeRecord], proteins: dict[int, ProteinInfo]) -> list[EdgeRecord]:
     best_weight: dict[tuple[int, int], float] = {}
     directed_hits: dict[tuple[int, int], set[int]] = defaultdict(set)
     best_outgoing: dict[int, float] = {}

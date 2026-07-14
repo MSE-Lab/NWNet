@@ -176,6 +176,22 @@ class Stage1Tests(unittest.TestCase):
         parameters = pipeline_parameters_from_args(args)
         self.assertEqual(parameters.align_method, "blastp")
 
+    def test_cli_run_normalizes_gbr_network_method(self) -> None:
+        parser = build_parser()
+        args = parser.parse_args(
+            [
+                "run",
+                "--input-dir",
+                "input",
+                "--output-dir",
+                "output",
+                "--network-method",
+                "gbr",
+            ]
+        )
+        parameters = pipeline_parameters_from_args(args)
+        self.assertEqual(parameters.network_method, "GBR")
+
     def test_full_pipeline_connects_stage1_to_stage4(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
