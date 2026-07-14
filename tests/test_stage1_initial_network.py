@@ -11,7 +11,7 @@ from nwnet.initial_network.fasta import build_records, discover_fasta_files
 from nwnet.initial_network import InitialNetworkParameters, run_pipeline
 from nwnet.initial_network.jobs import is_job_complete
 from nwnet.parameters import PipelineParameters, pipeline_parameters_from_args
-from nwnet.pipeline import run_pipeline as run_full_pipeline
+from nwnet.pipeline import ExistingResultsError, run_pipeline as run_full_pipeline
 from nwnet.core.scheduler import choose_cpu_layout
 from nwnet.initial_network.small_world import build_newman_watts_strogatz, normalize_k
 
@@ -223,6 +223,17 @@ class Stage1Tests(unittest.TestCase):
             self.assertTrue((output_dir / "network_optimization" / "optimized_network.tsv").exists())
             self.assertTrue((output_dir / "mcl" / "adaptive" / "clusters.tsv").exists())
             self.assertTrue((output_dir / "Orthogroups" / "Orthogroups.txt").exists())
+
+    def test_full_pipeline_stops_when_final_results_exist_without_force(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            output_dir = root / "output"
+            result_dir = output_dir / "Orthogroups"
+            result_dir.mkdir(parents=True)
+            (result_dir / "Orthogroups.txt").write_text("OG0000000: G1|a G2|b\n", encoding="utf-8")
+
+            with self.assertRaises(ExistingResultsError):
+                run_full_pipeline(PipelineParameters(input_dir=root / "input", output_dir=output_dir))
 
 
 def _write_fasta(path: Path, text: str) -> Path:

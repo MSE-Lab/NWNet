@@ -8,6 +8,8 @@
 python -m nwnet run --input-dir <fasta_dir> --output-dir <output_dir>
 ```
 
+如果 `<output_dir>/Orthogroups/` 已经存在并且里面已有结果文件，程序会在总流程开始时停止运行，提示用户使用新的输出目录或显式添加 `--force`。这样可以避免无意识复用或覆盖已经完成的最终结果。
+
 内部连接关系：
 
 ```text

@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 
 from nwnet.parameters import add_pipeline_arguments, pipeline_parameters_from_args
-from nwnet.pipeline import run_pipeline
+from nwnet.pipeline import ExistingResultsError, run_pipeline
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -18,7 +18,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "run":
-        summary = run_pipeline(pipeline_parameters_from_args(args))
+        try:
+            summary = run_pipeline(pipeline_parameters_from_args(args))
+        except ExistingResultsError:
+            return 1
         initial_summary = summary["initial_network"]
         optimization_summary = summary["network_optimization"]
         mcl_summary = summary["mcl"]

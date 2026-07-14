@@ -17,8 +17,13 @@ from nwnet.parameters import (
 from nwnet.preflight import check_preflight
 
 
+class ExistingResultsError(RuntimeError):
+    pass
+
+
 def run_pipeline(parameters: PipelineParameters) -> dict[str, object]:
     configure_log_file(parameters.output_dir / "nwnet.log")
+    check_final_results_guard(parameters)
     total_started = perf_counter()
     timings: dict[str, float] = {}
     stage("NWNet pipeline started")
@@ -61,6 +66,26 @@ def run_pipeline(parameters: PipelineParameters) -> dict[str, object]:
         "output_dir": str(parameters.output_dir),
         "timings": timings | {"total": total_elapsed},
     }
+
+
+def check_final_results_guard(parameters: PipelineParameters) -> None:
+    result_dir = parameters.output_dir / "Orthogroups"
+    if parameters.force or not result_dir.exists():
+        return
+    existing_files = sorted(path for path in result_dir.rglob("*") if path.is_file())
+    if not existing_files:
+        return
+    preview = ", ".join(str(path) for path in existing_files[:3])
+    if len(existing_files) > 3:
+        preview += f", ... ({len(existing_files)} files)"
+    message = (
+        "Existing final results were detected under "
+        f"{result_dir}. To avoid reusing or overwriting completed output, "
+        "rerun with --force or choose a new --output-dir. "
+        f"Detected files: {preview}"
+    )
+    log(message)
+    raise ExistingResultsError(message)
 
 
 def timed_step(name: str, func):

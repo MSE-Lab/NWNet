@@ -12,6 +12,8 @@
 - 生成 orthogroup 汇总、单拷贝列表、未分配基因列表和基因分布矩阵。
 - 可选导出 benchmark 使用的 pairwise ortholog 文件。
 
+总流程开始时会检查 `<output_dir>/Orthogroups/`。如果该目录已经存在且包含结果文件，并且用户没有添加 `--force`，程序会停止运行并提醒用户使用新的输出目录或显式添加 `--force`。
+
 ## 输入
 
 主要输入来自第三阶段：
