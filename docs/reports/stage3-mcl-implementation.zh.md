@@ -306,13 +306,13 @@ nwnet/parameters.py
 
 ## 工具检查
 
-程序会检查本次运行实际会用到的工具：
+程序会在总流程开始的 preflight 阶段检查本次运行实际会用到的工具：
 
 - `--align-method diamond` 时检查 DIAMOND。
 - `--align-method blastp` 时检查 BLASTP / makeblastdb。
 - `--align-method mmseqs2` 时检查 MMseqs2。
-- `--mcl-mode global` 时在流程开始前检查 MCL。
-- `--mcl-mode adaptive` 时，只有存在需要运行 Louvain/MCL 的大 CC，才检查 `igraph` / MCL。
+- 无论 `--mcl-mode global` 还是 `--mcl-mode adaptive`，都会在流程开始前检查 MCL。
+- `--mcl-mode adaptive` 仍会在存在大 CC 时检查 Python 依赖 `igraph`。
 
 ## 测试结果
 

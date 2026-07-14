@@ -12,6 +12,7 @@ from nwnet.initial_network import InitialNetworkParameters, run_pipeline
 from nwnet.initial_network.jobs import is_job_complete
 from nwnet.parameters import PipelineParameters, pipeline_parameters_from_args
 from nwnet.pipeline import ExistingResultsError, run_pipeline as run_full_pipeline
+from nwnet.preflight import check_preflight
 from nwnet.core.scheduler import choose_cpu_layout
 from nwnet.initial_network.small_world import build_newman_watts_strogatz, normalize_k
 
@@ -192,6 +193,16 @@ class Stage1Tests(unittest.TestCase):
         parameters = pipeline_parameters_from_args(args)
         self.assertEqual(parameters.network_method, "GBR")
 
+    def test_preflight_checks_mcl_for_adaptive_mode(self) -> None:
+        fake_backend = FakeBackend()
+        with (
+            patch("nwnet.preflight.get_backend", return_value=fake_backend),
+            patch("nwnet.preflight.check_mcl_available") as mocked_check_mcl,
+        ):
+            check_preflight(PipelineParameters(input_dir=Path("input"), output_dir=Path("output"), mcl_mode="adaptive"))
+
+        mocked_check_mcl.assert_called_once_with("mcl")
+
     def test_full_pipeline_connects_stage1_to_stage4(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -204,6 +215,7 @@ class Stage1Tests(unittest.TestCase):
 
             with (
                 patch("nwnet.preflight.get_backend", return_value=fake_backend),
+                patch("nwnet.preflight.check_mcl_available"),
                 patch("nwnet.initial_network.pipeline.get_backend", return_value=fake_backend),
             ):
                 summary = run_full_pipeline(

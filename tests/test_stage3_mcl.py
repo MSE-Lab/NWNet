@@ -109,10 +109,7 @@ class Stage3Tests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            with (
-                patch("nwnet.mcl.pipeline.check_mcl_available"),
-                patch("nwnet.mcl.pipeline.run_mcl", return_value=[[0, 1]]) as mocked_run_mcl,
-            ):
+            with patch("nwnet.mcl.pipeline.run_mcl", return_value=[[0, 1]]) as mocked_run_mcl:
                 summary = run_pipeline(
                     MclParameters(
                         input_network=network,

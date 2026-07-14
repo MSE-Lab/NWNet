@@ -12,7 +12,7 @@ from .adaptive import CcMclDecision, decide_cc_action
 from .graph_io import MclEdge, nodes_from_edges, read_clusters, read_optimized_network, write_clusters
 from .jobs import is_job_complete, write_done_status, write_failed_status
 from .louvain import component_edge_lists, connected_components, density, require_igraph
-from .mcl_runner import check_mcl_available, run_mcl
+from .mcl_runner import run_mcl
 
 
 def run_pipeline(parameters: MclParameters) -> dict[str, object]:
@@ -29,8 +29,6 @@ def run_pipeline(parameters: MclParameters) -> dict[str, object]:
 
 
 def run_global_pipeline(parameters: MclParameters, edges: list[MclEdge]) -> dict[str, object]:
-    log(f"Checking MCL executable: {parameters.mcl_executable}")
-    check_mcl_available(parameters.mcl_executable)
     output_dir = parameters.output_dir / "global"
     ensure_dir(parameters.output_dir / "metrics")
     ensure_dir(output_dir)
@@ -120,7 +118,6 @@ def run_adaptive_pipeline(parameters: MclParameters, edges: list[MclEdge]) -> di
 
     if runnable:
         log(f"Adaptive MCL jobs requiring external MCL: {len(runnable)}")
-        check_mcl_available(parameters.mcl_executable)
         pending = [
             (decision, cc_edges)
             for decision, cc_edges in runnable
