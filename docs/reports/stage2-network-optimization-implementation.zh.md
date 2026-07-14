@@ -25,7 +25,7 @@ output/network_optimization/optimized_network.tsv
 
 1. 读取第一部分生成的初始蛋白相似性网络。
 2. 保留第一部分的有向 hit 方向，用于真实 RBH 判断。
-3. 按 `RBH / cutoff / global-best-hit` 生成基础网络，并在筛选后合并为无向网络。
+3. 按 `RBH / cutoff / global-best-hit / orthofinder` 生成基础网络，并在筛选后合并为无向网络。
 4. 划分 connected components。
 5. 跳过过小 CC，并按 weighted degree 分层挑选代表序列。
 6. 使用代表序列做跨 CC 补边。
@@ -52,7 +52,7 @@ source_protein_index	target_protein_index	final_weight
 
 - 读取的 `proteins.tsv` 和初始网络路径。
 - 蛋白记录数、初始有向边数、无向去重后的边数。
-- 基础网络处理方法：`RBH / cutoff / global-best-hit`。
+- 基础网络处理方法：`RBH / cutoff / global-best-hit / orthofinder`。
 - 基础网络边数和 connected component 数量。
 - CC 划分细分耗时：BFS connected components、CC edge counts、connected component metrics 写出。
 - 选出的代表序列数量，是否执行代表序列比对。
@@ -72,6 +72,7 @@ source_protein_index	target_protein_index	final_weight
 --network-method rbh
 --network-method cutoff
 --network-method global-best-hit
+--network-method orthofinder
 ```
 
 默认：
@@ -93,6 +94,16 @@ Global best hit：
 2. 使用 RBH 边中的最低 `weight` 作为全局阈值。
 3. 保留所有 `weight >= global_threshold` 的有向边。
 4. 最后合并为无向边，重复边保留最大权重。
+
+OrthoFinder-like：
+
+1. 先按每个蛋白到每个目标基因组的 best hit 判断真实双向 RBH。
+2. 对每个 query 蛋白，统计它所有 RBH hit 中最低的 `weight`，作为该蛋白自己的动态阈值。
+3. 如果某个蛋白没有任何 RBH，则使用它的最佳非自身 hit 加一个极小值作为阈值，因此默认不会仅凭单向 best hit 连边。
+4. 保留该 query 蛋白所有 `weight >= query_threshold` 的有向边。
+5. 最后合并为无向边，重复边保留最大权重。
+
+该方法比 `global-best-hit` 更接近 OrthoFinder 的 `ConnectAllBetterThanAnOrtholog` 思路：阈值不是全局唯一值，而是按蛋白分别决定。当前实现仍使用 NWNet 第一阶段已有的 `weight` 字段；若要更接近 OrthoFinder，可测试 `--weighting bitscore`。
 
 ## 代表序列与补边
 
@@ -285,7 +296,7 @@ nwnet/
   network_optimization/
     pipeline.py          第二部分主流程
     graph_io.py          网络与映射表读写
-    base_filters.py      去重、RBH、cutoff、global-best-hit
+    base_filters.py      去重、RBH、cutoff、global-best-hit、orthofinder-like
     graph_utils.py       CC、weighted degree、Jaccard
     representatives.py   代表序列选择
     sequences.py         按 protein_index 提取序列
@@ -304,7 +315,7 @@ python -m unittest discover -s tests -v
 结果：
 
 ```text
-Ran 28 tests
+Ran 29 tests
 OK
 ```
 
@@ -313,3 +324,4 @@ OK
 - Cross-CC all-to-all 只生成代表序列直接支持的 CC pair。
 - 不再将同一个 meta-component 内所有 CC 两两展开。
 - RBH 必须依赖真实双向 hit；单向 hit 不会被错误当成 RBH。
+- OrthoFinder-like 方法使用每个 query 蛋白自己的 RBH 动态阈值，而不是全局最低 RBH 阈值。

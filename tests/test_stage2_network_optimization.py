@@ -62,6 +62,25 @@ class Stage2Tests(unittest.TestCase):
         filtered = apply_base_filter(edges, proteins, "global-best-hit", min_weight=0.2)
         self.assertEqual({edge.key() for edge in filtered}, {(0, 2), (1, 3), (0, 4)})
 
+    def test_orthofinder_uses_query_specific_rbh_thresholds(self) -> None:
+        proteins = _proteins([0, 0, 1, 1, 2])
+        edges = [
+            EdgeRecord(0, 2, 0.8),
+            EdgeRecord(2, 0, 0.8),
+            EdgeRecord(0, 4, 0.5),
+            EdgeRecord(4, 0, 0.5),
+            EdgeRecord(1, 3, 0.9),
+            EdgeRecord(3, 1, 0.9),
+            EdgeRecord(0, 3, 0.6),
+            EdgeRecord(3, 0, 0.6),
+            EdgeRecord(1, 2, 0.6),
+            EdgeRecord(2, 1, 0.6),
+        ]
+
+        filtered = apply_base_filter(edges, proteins, "orthofinder", min_weight=0.2)
+
+        self.assertEqual({edge.key() for edge in filtered}, {(0, 2), (0, 3), (0, 4), (1, 3)})
+
     def test_representatives_are_selected_by_weighted_degree_layers(self) -> None:
         edges = [
             EdgeRecord(0, 1, 1.0),

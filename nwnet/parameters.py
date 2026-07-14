@@ -117,7 +117,7 @@ def add_pipeline_arguments(subparsers: argparse._SubParsersAction[argparse.Argum
     run.add_argument("--max-evalue", default=1e-5, type=float, help="Maximum e-value retained as a hit. Default: 1e-5.")
     run.add_argument("--weighting", default="identity", choices=["identity", "bitscore", "evalue"], help="Edge weighting strategy. Default: identity.")
     run.add_argument("--force", action="store_true", help="Rerun completed resumable jobs.")
-    run.add_argument("--network-method", default="rbh", choices=["rbh", "cutoff", "global-best-hit"], help="Base network filtering method. Default: rbh.")
+    run.add_argument("--network-method", default="rbh", choices=["rbh", "cutoff", "global-best-hit", "orthofinder"], help="Base network filtering method. Default: rbh.")
     run.add_argument("--min-weight", default=0.2, type=float, help="Minimum weight for cutoff filtering. Default: 0.2.")
     run.add_argument("--min-cc-size-for-representatives", default=5, type=int, help="CCs smaller than this do not select representatives. Default: 5.")
     run.add_argument("--max-representatives", default=5, type=int, help="Maximum representatives selected from one CC. Default: 5.")

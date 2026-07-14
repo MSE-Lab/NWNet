@@ -9,7 +9,7 @@
 ## 目标
 
 - 基于初始蛋白相似性网络构建基础无向网络。
-- 支持三种基础网络处理方法：`rbh`、`cutoff`、`global-best-hit`。
+- 支持四种基础网络处理方法：`rbh`、`cutoff`、`global-best-hit`、`orthofinder`。
 - 对基础网络划分连通分量，并为足够大的连通分量挑选代表序列。
 - 通过代表序列跨连通分量比对补充连接。
 - 基于代表补边形成 CC meta-graph，并只对代表序列直接支持的 CC pair 进行跨原始 CC 的 all-to-all 补边。
@@ -86,7 +86,7 @@ output/network_optimization/
 ```text
 initial_protein_network.tsv
  -> 合并重复无向边
- -> 基础网络处理: rbh / cutoff / global-best-hit
+ -> 基础网络处理: rbh / cutoff / global-best-hit / orthofinder
  -> 基础无向网络
  -> 划分基础 connected components
  -> 跳过过小 CC
@@ -120,6 +120,7 @@ initial_protein_network.tsv
 --network-method rbh
 --network-method cutoff
 --network-method global-best-hit
+--network-method orthofinder
 ```
 
 默认方法：
@@ -128,7 +129,7 @@ initial_protein_network.tsv
 network_method = rbh
 ```
 
-三种方法都围绕 `weight` 工作。第一阶段默认 `weight = identity / 100`，因此默认情况下 `weight` 等价于 identity 的归一化值。如果第一阶段使用其他边权策略，第二阶段仍统一使用 `weight`。
+四种方法都围绕 `weight` 工作。第一阶段默认 `weight = identity / 100`，因此默认情况下 `weight` 等价于 identity 的归一化值。如果第一阶段使用其他边权策略，第二阶段仍统一使用 `weight`。
 
 ### RBH
 
@@ -170,6 +171,20 @@ Global best hit 方法从 RBH 边自动确定全局阈值。
 3. 将该最低值作为 `global_threshold`。
 4. 在初始网络中保留所有 `weight >= global_threshold` 的边。
 5. 输出为无向网络。
+
+### OrthoFinder-like
+
+OrthoFinder-like 方法模仿 OrthoFinder 的 `ConnectAllBetterThanAnOrtholog` 思路，用 RBH 推断每个 query 蛋白自己的动态阈值。
+
+规则：
+
+1. 按每个蛋白到每个目标基因组的 best hit 判断真实双向 RBH。
+2. 对每个 query 蛋白，在其所有 RBH hit 中取最低 `weight` 作为 `query_threshold`。
+3. 保留该 query 蛋白所有 `weight >= query_threshold` 的有向边。
+4. 如果 query 蛋白没有任何 RBH，则使用其最佳非自身 hit 加一个极小值作为阈值，避免仅凭单向 best hit 连边。
+5. 最后输出为无向网络，重复边保留最大权重。
+
+该方法与 `global-best-hit` 的区别是阈值粒度：`global-best-hit` 只有一个全局阈值，而 `orthofinder` 为每个 query 蛋白单独估计阈值。当前实现复用 NWNet 第一阶段的 `weight` 字段；使用 `--weighting bitscore` 时会比默认 identity 更接近 OrthoFinder 的权重来源，但尚未包含 OrthoFinder 的长度归一化步骤。
 
 ## 基础 CC 划分
 

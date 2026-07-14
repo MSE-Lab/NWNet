@@ -187,7 +187,7 @@ nwnet/network_optimization/
 
 - 读取第一部分的初始网络。
 - 保留第一部分有向 hit 方向，用于真实 RBH 判断。
-- 执行 `RBH / cutoff / global-best-hit`，筛选后合并为无向基础网络。
+- 执行 `RBH / cutoff / global-best-hit / orthofinder`，筛选后合并为无向基础网络。
 - 划分 connected components。
 - 选择代表序列。
 - 使用代表序列补边。
