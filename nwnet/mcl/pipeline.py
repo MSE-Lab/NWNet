@@ -6,11 +6,12 @@ from pathlib import Path
 from nwnet.core.io_utils import ensure_dir, write_json, write_tsv
 from nwnet.core.progress import log, progress_bar, stage
 from nwnet.core.scheduler import choose_cpu_layout
+from nwnet.core.signatures import node_signature, stable_digest
 from nwnet.parameters import MclParameters
 
 from .adaptive import CcMclDecision, decide_cc_action
 from .graph_io import MclEdge, nodes_from_edges, read_clusters, read_optimized_network, write_clusters
-from .jobs import is_job_complete, write_done_status, write_failed_status
+from .jobs import AdaptiveMclJob, is_job_complete, write_done_status, write_failed_status
 from .louvain import component_edge_lists, connected_components, density, require_igraph
 from .mcl_runner import run_mcl
 
@@ -75,7 +76,7 @@ def run_adaptive_pipeline(parameters: MclParameters, edges: list[MclEdge]) -> di
     cc_edges_by_id = component_edge_lists(edges, components)
     decisions_by_cc: dict[int, CcMclDecision] = {}
     clusters: list[list[int]] = []
-    runnable: list[tuple[CcMclDecision, list[MclEdge]]] = []
+    runnable: list[tuple[CcMclDecision, list[MclEdge], AdaptiveMclJob]] = []
     large_jobs: list[tuple[int, set[int], list[MclEdge]]] = []
     for cc_id, component in enumerate(components):
         cc_edges = cc_edges_by_id[cc_id]
@@ -108,7 +109,8 @@ def run_adaptive_pipeline(parameters: MclParameters, edges: list[MclEdge]) -> di
                 decision = future.result()
                 decisions_by_cc[decision.cc_id] = decision
                 if decision.mcl_action != "skip_small_cc":
-                    runnable.append((decision, cc_edges_by_id[decision.cc_id]))
+                    cc_edges = cc_edges_by_id[decision.cc_id]
+                    runnable.append((decision, cc_edges, build_adaptive_job(parameters, decision, cc_edges)))
                 completed += 1
                 progress_bar("Adaptive large CC analysis", completed, total)
 
@@ -119,9 +121,9 @@ def run_adaptive_pipeline(parameters: MclParameters, edges: list[MclEdge]) -> di
     if runnable:
         log(f"Adaptive MCL jobs requiring external MCL: {len(runnable)}")
         pending = [
-            (decision, cc_edges)
-            for decision, cc_edges in runnable
-            if parameters.force or not is_job_complete(job_dir(jobs_dir, decision.cc_id))
+            (decision, cc_edges, job)
+            for decision, cc_edges, job in runnable
+            if parameters.force or not is_job_complete(job_dir(jobs_dir, decision.cc_id), job=job)
         ]
         log(f"Adaptive MCL pending jobs: {len(pending)}/{len(runnable)}")
         layout = choose_cpu_layout(parameters.cpus, len(pending), max_threads_per_job=parameters.cpus)
@@ -141,8 +143,9 @@ def run_adaptive_pipeline(parameters: MclParameters, edges: list[MclEdge]) -> di
                         cc_edges,
                         jobs_dir,
                         layout.threads_per_job,
+                        job,
                     )
-                    for decision, cc_edges in pending
+                    for decision, cc_edges, job in pending
                 ]
                 completed = 0
                 total = len(futures)
@@ -153,9 +156,9 @@ def run_adaptive_pipeline(parameters: MclParameters, edges: list[MclEdge]) -> di
         else:
             log("No pending adaptive MCL jobs; completed jobs are reused")
 
-        for decision, _cc_edges in runnable:
+        for decision, _cc_edges, job in runnable:
             path = job_dir(jobs_dir, decision.cc_id)
-            if is_job_complete(path):
+            if is_job_complete(path, job=job):
                 clusters.extend(read_clusters(path / "clusters.tsv"))
 
     clusters = sort_clusters(clusters)
@@ -212,6 +215,7 @@ def run_one_adaptive_job(
     edges: list[MclEdge],
     jobs_dir: Path,
     threads: int,
+    job: AdaptiveMclJob,
 ) -> None:
     path = job_dir(jobs_dir, decision.cc_id)
     ensure_dir(path)
@@ -227,14 +231,14 @@ def run_one_adaptive_job(
             "inflation": decision.inflation,
             "mcl_action": decision.mcl_action,
             "mcl_threads": threads,
-        },
-    )
+            },
+        )
     try:
         clusters = run_mcl(edges, path, parameters.mcl_executable, decision.inflation, threads=threads)
         write_clusters(path / "clusters.tsv", clusters)
-        write_done_status(path, decision.cc_id, decision.inflation, decision.mcl_action, len(clusters))
+        write_done_status(path, job, len(clusters))
     except Exception as exc:
-        write_failed_status(path, decision.cc_id, decision.inflation, decision.mcl_action, str(exc))
+        write_failed_status(path, job, str(exc))
         raise
 
 
@@ -288,6 +292,36 @@ def write_metrics(
 
 def job_dir(jobs_dir: Path, cc_id: int) -> Path:
     return jobs_dir / f"cc_{cc_id:05d}"
+
+
+def build_adaptive_job(
+    parameters: MclParameters,
+    decision: CcMclDecision,
+    cc_edges: list[MclEdge],
+) -> AdaptiveMclJob:
+    return AdaptiveMclJob(
+        cc_id=decision.cc_id,
+        node_signature=node_signature(decision.nodes),
+        edge_signature=edge_signature(cc_edges),
+        parameters={
+            "mcl_executable": parameters.mcl_executable,
+            "inflation": decision.inflation,
+            "mcl_action": decision.mcl_action,
+            "min_cc_size_for_adaptive_mcl": parameters.min_cc_size_for_adaptive_mcl,
+            "modularity_threshold": parameters.modularity_threshold,
+            "inflation_min": parameters.inflation_min,
+            "inflation_max": parameters.inflation_max,
+        },
+    )
+
+
+def edge_signature(edges: list[MclEdge]) -> str:
+    normalized = [
+        (min(edge.source, edge.target), max(edge.source, edge.target), f"{edge.weight:.12g}")
+        for edge in edges
+    ]
+    normalized.sort()
+    return stable_digest(normalized)
 
 
 def sort_clusters(clusters: list[list[int]]) -> list[list[int]]:

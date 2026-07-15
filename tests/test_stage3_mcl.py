@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from nwnet.core.io_utils import write_json
 from nwnet.mcl.adaptive import adaptive_inflation, decide_cc_action
 from nwnet.mcl.graph_io import MclEdge, read_clusters
 from nwnet.mcl.louvain import density, louvain_communities, modularity
@@ -80,6 +81,50 @@ class Stage3Tests(unittest.TestCase):
             self.assertEqual(clusters, [[0, 1], [2, 3]])
             self.assertTrue((output_dir / "metrics" / "adaptive_cc_metrics.tsv").exists())
             self.assertTrue((output_dir / "metrics" / "mcl_metrics.json").exists())
+
+    def test_adaptive_pipeline_recomputes_stale_cached_job(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            network = root / "optimized_network.tsv"
+            output_dir = root / "mcl"
+            network.write_text(
+                "source_protein_index\ttarget_protein_index\tfinal_weight\n"
+                "0\t1\t0.5\n",
+                encoding="utf-8",
+            )
+
+            stale_job_dir = output_dir / "adaptive_jobs" / "cc_00000"
+            stale_job_dir.mkdir(parents=True, exist_ok=True)
+            write_json(
+                stale_job_dir / "status.json",
+                {
+                    "cc_id": 0,
+                    "inflation": 1.2,
+                    "mcl_action": "default_inflation",
+                    "status": "done",
+                    "clusters_file": "clusters.tsv",
+                    "cluster_count": 1,
+                },
+            )
+            (stale_job_dir / "clusters.tsv").write_text(
+                "cluster_id\tprotein_index\n0\t99\n",
+                encoding="utf-8",
+            )
+
+            with fake_igraph():
+                with patch("nwnet.mcl.pipeline.run_mcl", return_value=[[0, 1]]) as mocked_run_mcl:
+                    summary = run_pipeline(
+                        MclParameters(
+                            input_network=network,
+                            output_dir=output_dir,
+                            mcl_mode="adaptive",
+                            min_cc_size_for_adaptive_mcl=2,
+                        )
+                    )
+
+            self.assertEqual(summary["cluster_count"], 1)
+            self.assertTrue(mocked_run_mcl.called)
+            self.assertEqual(read_clusters(output_dir / "adaptive" / "clusters.tsv"), [[0, 1]])
 
     def test_mcl_runner_passes_thread_count(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

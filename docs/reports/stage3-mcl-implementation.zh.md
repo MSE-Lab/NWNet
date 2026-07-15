@@ -198,6 +198,31 @@ mcl ... -te <threads_per_job>
 Adaptive MCL CPU layout: parallel_jobs=<n>, threads_per_job=<t>, used_cpus=<n*t>
 ```
 
+### Adaptive MCL 断点续接校验
+
+每个 adaptive MCL job 仍然保存在：
+
+```text
+output/mcl/adaptive_jobs/cc_<cc_id>/
+```
+
+但复用缓存时不只检查 `status.json` 是否为 `done`，还会检查：
+
+```text
+cc_id
+node_signature
+edge_signature
+parameters
+clusters.tsv 是否存在
+```
+
+其中：
+- `node_signature` 表示当前 CC 的 protein index 集合。
+- `edge_signature` 表示当前 CC 内部边及边权。
+- `parameters` 包含本次 MCL 可影响结果的参数，例如 `mcl_executable`、`inflation`、`mcl_action`、`min_cc_size_for_adaptive_mcl`、`modularity_threshold`、`inflation_min` 和 `inflation_max`。
+
+如果旧缓存来自不同网络、不同 CC 节点集合、不同边权或不同 MCL 参数，即使目录名仍然是同一个 `cc_id`，也会被判定为过期并重新运行该 job。这可以避免旧的 `clusters.tsv` 被混入当前结果，导致同一个 protein index 出现在多个 cluster 中。
+
 ## Adaptive Inflation
 
 公式：

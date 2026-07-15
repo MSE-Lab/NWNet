@@ -801,6 +801,19 @@ output/mcl/metrics/adaptive_cc_metrics.tsv
 output/mcl/metrics/mcl_metrics.json
 ```
 
+`output/mcl/adaptive_jobs/cc_<cc_id>/status.json` 用于 adaptive MCL 断点续接。复用缓存时会同时校验：
+
+```text
+cc_id
+node_signature
+edge_signature
+parameters
+clusters.tsv 是否存在
+status 是否为 done
+```
+
+其中 `node_signature` 对应当前 CC 的 protein index 集合，`edge_signature` 对应当前 CC 内部边和边权，`parameters` 对应会影响 MCL 输出的参数。旧版本或旧参数留下的缓存如果签名不匹配，会自动重新计算，不会直接混入当前 `clusters.tsv`。
+
 `adaptive_cc_metrics.tsv` 字段：
 
 ```text
@@ -1080,7 +1093,19 @@ Stage 2 跨 CC all-to-all 任务
 Stage 3 adaptive MCL job
 ```
 
-如果没有 `--force`，程序会尽量复用已完成任务。
+如果没有 `--force`，程序会尽量复用已完成任务，但复用前会校验任务身份和关键参数。
+
+其中 Stage 3 adaptive MCL job 会额外校验：
+
+```text
+当前 CC 节点集合签名 node_signature
+当前 CC 内部边与边权签名 edge_signature
+MCL 相关参数 parameters
+clusters.tsv 是否存在
+status.json 是否为 done
+```
+
+因此，如果前序网络、CC 划分或 MCL 参数发生变化，旧的 `adaptive_jobs/cc_<cc_id>/` 目录不会被误复用，而是会重新运行对应 CC 的 MCL。
 
 如果加 `--force`：
 
@@ -1228,4 +1253,3 @@ python -m unittest discover -s tests -v
 Ran 31 tests
 OK
 ```
-
