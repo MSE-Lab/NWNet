@@ -162,7 +162,29 @@ UP000000425_122586.fasta -> UP000000425_122586
 
 ## 五、总目录结构
 
-一次完整运行后，输出目录大致如下：
+默认完整运行成功后，程序会自动清理中间过程目录，只保留最终结果和日志：
+
+```text
+output/
+  nwnet.log
+  Orthogroups/
+    Orthogroups.txt
+    Summary.txt
+    Singlecopy.csv
+    UnassignedGenes.txt
+    Orthogroups.GeneCount.tsv
+    OutputStats.json
+    Benchmark/
+      ortholog_pairs.tsv
+```
+
+如果运行时增加：
+
+```bash
+--keep-intermediates
+```
+
+则会保留完整过程文件，目录大致如下：
 
 ```text
 output/
@@ -1018,6 +1040,8 @@ proteinA<TAB>proteinB
 --input-dir      输入 FASTA 目录
 --output-dir     输出目录
 --force          强制重跑已完成任务，并允许已有最终结果目录
+--keep-intermediates
+                 成功完成后保留完整过程文件；默认只保留 Orthogroups/ 和 nwnet.log
 ```
 
 ### 11.2 比对参数

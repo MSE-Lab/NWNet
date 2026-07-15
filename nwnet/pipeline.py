@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import shutil
+from pathlib import Path
 from time import perf_counter
 
 from nwnet.initial_network.pipeline import run_pipeline as run_initial_network_pipeline
@@ -33,6 +35,7 @@ def run_pipeline(parameters: PipelineParameters) -> dict[str, object]:
     log(f"CPUs: {parameters.cpus}")
     log(f"Alignment method: {parameters.align_method}")
     log(f"MCL mode: {parameters.mcl_mode}")
+    log(f"Keep intermediates: {parameters.keep_intermediates}")
     _preflight_result, timings["Preflight checks"] = timed_step("Preflight checks", lambda: check_preflight(parameters))
     initial_summary, timings["Stage 1 initial network"] = timed_step(
         "Stage 1 initial network",
@@ -50,6 +53,11 @@ def run_pipeline(parameters: PipelineParameters) -> dict[str, object]:
         "Stage 4 orthogroup output",
         lambda: run_orthogroup_pipeline(orthogroup_parameters(parameters)),
     )
+    if not parameters.keep_intermediates:
+        _, timings["Cleanup intermediates"] = timed_step(
+            "Cleanup intermediates",
+            lambda: cleanup_intermediates(parameters.output_dir),
+        )
     total_elapsed = perf_counter() - total_started
     stage("NWNet pipeline finished")
     log(f"Final orthogroups: {orthogroup_summary['orthogroup_count']}")
@@ -66,6 +74,25 @@ def run_pipeline(parameters: PipelineParameters) -> dict[str, object]:
         "output_dir": str(parameters.output_dir),
         "timings": timings | {"total": total_elapsed},
     }
+
+
+def cleanup_intermediates(output_dir: Path) -> None:
+    keep_names = {"Orthogroups", "nwnet.log"}
+    removed = 0
+    log("Cleaning intermediate outputs; preserving Orthogroups/ and nwnet.log")
+    for path in output_dir.iterdir():
+        if path.name in keep_names:
+            continue
+        if path.is_dir():
+            shutil.rmtree(path, ignore_errors=True)
+            removed += 1
+        else:
+            try:
+                path.unlink()
+                removed += 1
+            except FileNotFoundError:
+                pass
+    log(f"Removed intermediate top-level entries: {removed}")
 
 
 def check_final_results_guard(parameters: PipelineParameters) -> None:

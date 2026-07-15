@@ -96,6 +96,7 @@ class PipelineParameters:
     inflation_min: float = 1.2
     inflation_max: float = 2.4
     benchmark_export: str = "none"
+    keep_intermediates: bool = False
 
 
 def add_pipeline_arguments(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -131,6 +132,11 @@ def add_pipeline_arguments(subparsers: argparse._SubParsersAction[argparse.Argum
     run.add_argument("--inflation-min", default=1.2, type=float, help="Minimum adaptive inflation. Default: 1.2.")
     run.add_argument("--inflation-max", default=2.4, type=float, help="Maximum adaptive inflation. Default: 2.4.")
     run.add_argument("--benchmark-export", default="none", choices=["none", "pairwise"], help="Optional benchmark export format. Default: none.")
+    run.add_argument(
+        "--keep-intermediates",
+        action="store_true",
+        help="Keep intermediate files and directories after a successful full pipeline run. Default: false.",
+    )
 
 
 def pipeline_parameters_from_args(args: argparse.Namespace) -> PipelineParameters:
@@ -161,6 +167,7 @@ def pipeline_parameters_from_args(args: argparse.Namespace) -> PipelineParameter
         inflation_min=args.inflation_min,
         inflation_max=args.inflation_max,
         benchmark_export=args.benchmark_export,
+        keep_intermediates=args.keep_intermediates,
     )
 
 
