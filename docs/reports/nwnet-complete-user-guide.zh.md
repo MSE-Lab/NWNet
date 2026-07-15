@@ -616,6 +616,17 @@ output/network_optimization/cc_databases/
 
 这一步使用无向网络逻辑，补边结果最终合并为无向边，因此不需要额外做双向重复比对。
 
+### 8.8.1 第二部分性能优化
+
+第二部分已经针对大数据集做了几处提速：
+
+- `RBH / GBR` 过滤时先建立 `protein_index -> genome_index` 映射，避免在超大边表里重复查对象属性。
+- best hit 记录不再使用会自动创建空集合的默认字典，减少无效对象分配。
+- connected components 使用 BFS 邻接集合；Jaccard 直接基于邻居集合计算，不再为每条边显式构造 union 集合。
+- 跨 CC all-to-all 任务只构造一次 `genome_index` 映射并复用。
+
+这些优化不改变结果，只减少 Python 层开销。
+
 ### 8.9 Jaccard 权重优化
 
 补边完成后，对每条边进行 Jaccard 权重修饰：

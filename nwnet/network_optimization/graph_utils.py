@@ -5,11 +5,11 @@ from collections import deque
 from .graph_io import EdgeRecord
 
 
-def build_adjacency(edges: list[EdgeRecord]) -> dict[int, dict[int, float]]:
-    adjacency: dict[int, dict[int, float]] = {}
+def build_adjacency(edges: list[EdgeRecord]) -> dict[int, set[int]]:
+    adjacency: dict[int, set[int]] = {}
     for edge in edges:
-        adjacency.setdefault(edge.source, {})[edge.target] = edge.weight
-        adjacency.setdefault(edge.target, {})[edge.source] = edge.weight
+        adjacency.setdefault(edge.source, set()).add(edge.target)
+        adjacency.setdefault(edge.target, set()).add(edge.source)
     return adjacency
 
 
@@ -47,13 +47,14 @@ def weighted_degree(edges: list[EdgeRecord]) -> dict[int, float]:
 
 
 def jaccard_update(edges: list[EdgeRecord]) -> list[EdgeRecord]:
-    adjacency = {node: set(neighbors) for node, neighbors in build_adjacency(edges).items()}
+    adjacency = build_adjacency(edges)
     updated: list[EdgeRecord] = []
     for edge in edges:
         source_neighbors = adjacency.get(edge.source, set())
         target_neighbors = adjacency.get(edge.target, set())
-        union = source_neighbors | target_neighbors
-        jaccard = 0.0 if not union else len(source_neighbors & target_neighbors) / len(union)
+        common = _intersection_size(source_neighbors, target_neighbors)
+        union_size = len(source_neighbors) + len(target_neighbors) - common
+        jaccard = 0.0 if union_size <= 0 else common / union_size
         updated.append(
             EdgeRecord(
                 source=edge.source,
@@ -66,3 +67,9 @@ def jaccard_update(edges: list[EdgeRecord]) -> list[EdgeRecord]:
             )
         )
     return updated
+
+
+def _intersection_size(left: set[int], right: set[int]) -> int:
+    if len(left) > len(right):
+        left, right = right, left
+    return sum(1 for node in left if node in right)

@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from collections import defaultdict
-
 from .graph_io import EdgeRecord, ProteinInfo, normalize_edge
 
 
@@ -34,35 +32,41 @@ def apply_base_filter(
 
 
 def filter_rbh(edges: list[EdgeRecord], proteins: dict[int, ProteinInfo]) -> list[EdgeRecord]:
+    genome_by_protein = {index: protein.genome_index for index, protein in proteins.items()}
     best_weight: dict[tuple[int, int], float] = {}
-    directed_hits: dict[tuple[int, int], set[int]] = defaultdict(set)
+    directed_hits: dict[tuple[int, int], set[int]] = {}
 
     for edge in edges:
-        target_genome = proteins[edge.target].genome_index
+        target_genome = genome_by_protein[edge.target]
         _record_best(edge.source, edge.target, target_genome, edge.weight, best_weight, directed_hits)
 
     retained: list[EdgeRecord] = []
     for edge in edges:
-        source_genome = proteins[edge.source].genome_index
-        target_genome = proteins[edge.target].genome_index
+        source_genome = genome_by_protein[edge.source]
+        target_genome = genome_by_protein[edge.target]
+        forward = directed_hits.get((edge.source, target_genome))
+        reverse = directed_hits.get((edge.target, source_genome))
         if (
-            edge.target in directed_hits[(edge.source, target_genome)]
-            and edge.source in directed_hits[(edge.target, source_genome)]
+            forward is not None
+            and reverse is not None
+            and edge.target in forward
+            and edge.source in reverse
         ):
             retained.append(edge)
     return deduplicate_undirected_edges(retained)
 
 
 def filter_gbr(edges: list[EdgeRecord], proteins: dict[int, ProteinInfo]) -> list[EdgeRecord]:
+    genome_by_protein = {index: protein.genome_index for index, protein in proteins.items()}
     best_weight: dict[tuple[int, int], float] = {}
-    directed_hits: dict[tuple[int, int], set[int]] = defaultdict(set)
+    directed_hits: dict[tuple[int, int], set[int]] = {}
     best_outgoing: dict[int, float] = {}
 
     for edge in edges:
         if edge.source == edge.target:
             continue
-        source_genome = proteins[edge.source].genome_index
-        target_genome = proteins[edge.target].genome_index
+        source_genome = genome_by_protein[edge.source]
+        target_genome = genome_by_protein[edge.target]
         if source_genome == target_genome:
             continue
         best_outgoing[edge.source] = max(best_outgoing.get(edge.source, 0.0), edge.weight)
@@ -72,13 +76,17 @@ def filter_gbr(edges: list[EdgeRecord], proteins: dict[int, ProteinInfo]) -> lis
     for edge in edges:
         if edge.source == edge.target:
             continue
-        source_genome = proteins[edge.source].genome_index
-        target_genome = proteins[edge.target].genome_index
+        source_genome = genome_by_protein[edge.source]
+        target_genome = genome_by_protein[edge.target]
         if source_genome == target_genome:
             continue
+        forward = directed_hits.get((edge.source, target_genome))
+        reverse = directed_hits.get((edge.target, source_genome))
         if (
-            edge.target in directed_hits[(edge.source, target_genome)]
-            and edge.source in directed_hits[(edge.target, source_genome)]
+            forward is not None
+            and reverse is not None
+            and edge.target in forward
+            and edge.source in reverse
         ):
             current = threshold_by_query.get(edge.source)
             if current is None or edge.weight < current:
@@ -89,8 +97,8 @@ def filter_gbr(edges: list[EdgeRecord], proteins: dict[int, ProteinInfo]) -> lis
     for edge in edges:
         if edge.source == edge.target:
             continue
-        source_genome = proteins[edge.source].genome_index
-        target_genome = proteins[edge.target].genome_index
+        source_genome = genome_by_protein[edge.source]
+        target_genome = genome_by_protein[edge.target]
         if source_genome == target_genome:
             continue
         threshold = threshold_by_query.get(edge.source)

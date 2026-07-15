@@ -211,6 +211,7 @@ def run_cc_pair_jobs(
         backend = get_backend(parameters.align_method)
         backend.check_available()
         component_by_id = {component.cc_id: component for component in components}
+        genome_by_index = {index: protein.genome_index for index, protein in proteins.items()}
         cc_fastas = prepare_cc_fastas(parameters, pending, component_by_id, proteins)
         cc_databases = prepare_cc_databases(parameters, backend, pending, cc_fastas)
         with ThreadPoolExecutor(max_workers=layout.parallel_jobs) as executor:
@@ -222,7 +223,7 @@ def run_cc_pair_jobs(
                     backend,
                     cc_fastas,
                     cc_databases,
-                    proteins,
+                    genome_by_index,
                     layout.threads_per_job,
                     alignment_parameters,
                 )
@@ -349,7 +350,7 @@ def run_one_cc_pair_job(
     backend,
     cc_fastas: dict[int, Path],
     cc_databases: dict[int, Path],
-    proteins: dict[int, ProteinInfo],
+    genome_by_index: dict[int, int],
     threads: int,
     alignment_parameters: dict[str, object],
 ) -> None:
@@ -370,7 +371,6 @@ def run_one_cc_pair_job(
             )
         else:
             raw_hits = backend.search(left_fasta, right_fasta, job_dir, threads=threads, evalue=parameters.max_evalue)
-        genome_by_index = {index: protein.genome_index for index, protein in proteins.items()}
         hits = parse_indexed_backend_hits(
             raw_hits,
             genome_by_index,

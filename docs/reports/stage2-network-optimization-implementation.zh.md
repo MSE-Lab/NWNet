@@ -34,6 +34,23 @@ output/network_optimization/optimized_network.tsv
 9. 使用 Jaccard 对最终边权进行结构修饰。
 10. 输出第三部分 MCL 使用的优化网络。
 
+## 性能重点
+
+第二部分在大规模数据上最容易慢的地方主要有三个：
+
+1. `RBH / GBR` 过滤时对海量边反复访问蛋白元数据。
+2. connected components 与 Jaccard 计算中的邻接结构构造。
+3. 跨 CC all-to-all 任务中对蛋白索引到基因组索引的重复映射。
+
+当前实现已经做了几处直接优化：
+
+- 在 `RBH / GBR` 过滤前先构造 `protein_index -> genome_index` 映射，避免在边循环里反复读取对象属性。
+- 不再使用会自动创建空集合的默认字典来记录 best hit，减少无效对象分配。
+- connected components 使用邻接集合 BFS，Jaccard 计算直接使用邻居集合，并用 `|A| + |B| - |A∩B|` 计算并集大小，避免为每条边显式构造 union 集合。
+- 跨 CC all-to-all 只构造一次 `genome_index` 映射，传给所有任务复用。
+
+这些优化不改变输出结果，只减少 Python 层重复计算。
+
 最终输出：
 
 ```text
