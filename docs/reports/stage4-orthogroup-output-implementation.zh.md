@@ -52,6 +52,8 @@ output/mappings/genomes.tsv
 output/mappings/proteins.tsv
 ```
 
+内存优化：第四部分读取 `proteins.tsv` 时只保留结果输出实际需要的 `protein_index`、`protein_id`、`genome_index`。`genome_id` 和 `local_protein_id` 仍保留在映射文件中，但不会为每个蛋白常驻到第四部分的 Python 对象中。
+
 `clusters.tsv` 字段：
 
 ```text
@@ -243,7 +245,7 @@ python -m unittest discover -s tests -v
 结果：
 
 ```text
-Ran 28 tests
+Ran 36 tests
 OK
 ```
 
@@ -256,3 +258,4 @@ OK
 - UnassignedGenes.txt 输出，并确认单成员 cluster 不进入主 Orthogroups。
 - Orthogroups.GeneCount.tsv 输出。
 - benchmark pairwise TSV 输出，且排除同基因组 pair。
+- 第四部分 `proteins.tsv` 读取只保留 orthogroup 输出需要的轻量字段。

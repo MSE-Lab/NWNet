@@ -261,6 +261,7 @@ igraph>=0.11
 ```text
 output/mcl/
   global/
+    input_network.tsv
     clusters.tsv
     mcl_params.json
   adaptive/

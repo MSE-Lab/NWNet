@@ -16,8 +16,6 @@ class ProteinInfo:
     protein_index: int
     protein_id: str
     genome_index: int
-    genome_id: str
-    local_protein_id: str
 
 
 def read_genomes(path: Path) -> list[GenomeInfo]:
@@ -47,7 +45,7 @@ def read_proteins(path: Path) -> dict[int, ProteinInfo]:
     proteins: dict[int, ProteinInfo] = {}
     with path.open("r", encoding="utf-8") as handle:
         header = handle.readline().rstrip("\n").split("\t")
-        required = ["protein_index", "protein_id", "genome_index", "genome_id", "local_protein_id"]
+        required = ["protein_index", "protein_id", "genome_index"]
         missing = [field for field in required if field not in header]
         if missing:
             raise ValueError(f"Missing fields in {path}: {', '.join(missing)}")
@@ -61,8 +59,6 @@ def read_proteins(path: Path) -> dict[int, ProteinInfo]:
                 protein_index=int(fields[index["protein_index"]]),
                 protein_id=fields[index["protein_id"]],
                 genome_index=int(fields[index["genome_index"]]),
-                genome_id=fields[index["genome_id"]],
-                local_protein_id=fields[index["local_protein_id"]],
             )
             if protein.protein_id in seen_ids:
                 raise ValueError(f"Duplicate protein_id in {path}: {protein.protein_id}")

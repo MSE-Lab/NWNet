@@ -12,8 +12,13 @@ from nwnet.core.progress import log, progress_bar, stage
 from nwnet.core.scheduler import choose_cpu_layout
 from nwnet.core.signatures import node_signature
 
-from .base_filters import apply_base_filter, count_deduplicated_undirected_edges, deduplicate_undirected_edges
-from .graph_io import EdgeRecord, ProteinInfo, read_initial_network, read_proteins, write_edge_details, write_optimized_network
+from .base_filters import (
+    apply_base_filter,
+    count_deduplicated_undirected_edges,
+    deduplicate_detailed_undirected_edges,
+    deduplicate_undirected_edges,
+)
+from .graph_io import EdgeRecord, ProteinInfo, WeightedEdge, read_initial_network, read_proteins, write_edge_details, write_optimized_network
 from .graph_utils import connected_components, jaccard_update
 from .jobs import CcPairJob, is_job_complete, write_done_status, write_failed_status
 from .meta_graph import MetaComponentInfo, bridge_edges_between_components, cc_lookup, direct_cc_pair_jobs, meta_components
@@ -206,7 +211,7 @@ def run_representative_alignment(
                 hit.bitscore,
             )
         )
-    deduplicated = deduplicate_undirected_edges(edges)
+    deduplicated = deduplicate_detailed_undirected_edges(edges)
     log(f"Representative alignment retained cross-CC edges: {len(deduplicated)}")
     return deduplicated
 
@@ -216,7 +221,7 @@ def run_cc_pair_jobs(
     jobs: list[CcPairJob],
     components: list[ConnectedComponentInfo],
     proteins: dict[int, ProteinInfo],
-) -> list[EdgeRecord]:
+) -> list[WeightedEdge]:
     if not jobs:
         return []
     alignment_parameters = make_alignment_parameters(parameters)
@@ -520,7 +525,7 @@ def write_metrics(
     )
 
 
-def chain_edges(*edge_groups: list[EdgeRecord]):
+def chain_edges(*edge_groups: list[WeightedEdge]):
     for edges in edge_groups:
         yield from edges
 

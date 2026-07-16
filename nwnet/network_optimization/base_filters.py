@@ -2,10 +2,23 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from .graph_io import EdgeRecord, ProteinInfo, normalize_edge
+from .graph_io import EdgeRecord, ProteinInfo, WeightedEdge, normalize_edge
 
 
-def deduplicate_undirected_edges(edges: Iterable[EdgeRecord]) -> list[EdgeRecord]:
+def deduplicate_undirected_edges(edges: Iterable[WeightedEdge]) -> list[WeightedEdge]:
+    best: dict[tuple[int, int], WeightedEdge] = {}
+    for edge in edges:
+        if edge.source == edge.target:
+            continue
+        source, target = normalize_edge(edge.source, edge.target)
+        normalized = WeightedEdge(source, target, edge.weight)
+        current = best.get((source, target))
+        if current is None or normalized.weight > current.weight:
+            best[(source, target)] = normalized
+    return list(best.values())
+
+
+def deduplicate_detailed_undirected_edges(edges: Iterable[EdgeRecord]) -> list[EdgeRecord]:
     best: dict[tuple[int, int], EdgeRecord] = {}
     for edge in edges:
         if edge.source == edge.target:
@@ -18,7 +31,7 @@ def deduplicate_undirected_edges(edges: Iterable[EdgeRecord]) -> list[EdgeRecord
     return list(best.values())
 
 
-def count_deduplicated_undirected_edges(edges: Iterable[EdgeRecord]) -> int:
+def count_deduplicated_undirected_edges(edges: Iterable[WeightedEdge]) -> int:
     seen: set[tuple[int, int]] = set()
     for edge in edges:
         if edge.source == edge.target:
@@ -32,17 +45,17 @@ def apply_base_filter(
     proteins: dict[int, ProteinInfo],
     method: str,
     min_weight: float,
-) -> list[EdgeRecord]:
+) -> list[WeightedEdge]:
     if method == "rbh":
         return filter_rbh(edges, proteins)
     if method == "cutoff":
-        return deduplicate_undirected_edges([edge for edge in edges if edge.weight >= min_weight])
+        return deduplicate_undirected_edges(edge for edge in edges if edge.weight >= min_weight)
     if method == "GBR":
         return filter_gbr(edges, proteins)
     raise ValueError(f"Unsupported network_method: {method}")
 
 
-def filter_rbh(edges: list[EdgeRecord], proteins: dict[int, ProteinInfo]) -> list[EdgeRecord]:
+def filter_rbh(edges: list[EdgeRecord], proteins: dict[int, ProteinInfo]) -> list[WeightedEdge]:
     genome_by_protein = {index: protein.genome_index for index, protein in proteins.items()}
     best_weight: dict[tuple[int, int], float] = {}
     directed_hits: dict[tuple[int, int], set[int]] = {}
@@ -67,7 +80,7 @@ def filter_rbh(edges: list[EdgeRecord], proteins: dict[int, ProteinInfo]) -> lis
     return deduplicate_undirected_edges(retained)
 
 
-def filter_gbr(edges: list[EdgeRecord], proteins: dict[int, ProteinInfo]) -> list[EdgeRecord]:
+def filter_gbr(edges: list[EdgeRecord], proteins: dict[int, ProteinInfo]) -> list[WeightedEdge]:
     genome_by_protein = {index: protein.genome_index for index, protein in proteins.items()}
     best_weight: dict[tuple[int, int], float] = {}
     directed_hits: dict[tuple[int, int], set[int]] = {}

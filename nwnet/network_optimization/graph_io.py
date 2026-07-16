@@ -16,17 +16,21 @@ class ProteinInfo:
 
 
 @dataclass(frozen=True, slots=True)
-class EdgeRecord:
+class WeightedEdge:
     source: int
     target: int
     weight: float
+
+    def key(self) -> tuple[int, int]:
+        return normalize_edge(self.source, self.target)
+
+
+@dataclass(frozen=True, slots=True)
+class EdgeRecord(WeightedEdge):
     identity: float = 0.0
     coverage: float = 0.0
     evalue: float = 1.0
     bitscore: float = 0.0
-
-    def key(self) -> tuple[int, int]:
-        return normalize_edge(self.source, self.target)
 
 
 def normalize_edge(source: int, target: int) -> tuple[int, int]:
@@ -84,7 +88,7 @@ def read_initial_network(path: Path) -> list[EdgeRecord]:
     return edges
 
 
-def write_optimized_network(path: Path, edges: list[EdgeRecord]) -> None:
+def write_optimized_network(path: Path, edges: list[WeightedEdge]) -> None:
     edges.sort(key=lambda edge: (edge.source, edge.target, -edge.weight))
     write_tsv(
         path,
@@ -113,7 +117,7 @@ def write_edge_details(path: Path, edges: list[EdgeRecord]) -> None:
     )
 
 
-def sorted_edges(edges: list[EdgeRecord]) -> list[EdgeRecord]:
+def sorted_edges(edges: list[WeightedEdge]) -> list[WeightedEdge]:
     return sorted(edges, key=lambda edge: (edge.source, edge.target, -edge.weight))
 
 

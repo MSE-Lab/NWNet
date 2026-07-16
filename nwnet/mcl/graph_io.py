@@ -13,6 +13,12 @@ class MclEdge:
     weight: float
 
 
+@dataclass(frozen=True, slots=True)
+class NetworkStats:
+    node_count: int
+    edge_count: int
+
+
 def read_optimized_network(path: Path) -> list[MclEdge]:
     edges: list[MclEdge] = []
     with path.open("r", encoding="utf-8") as handle:
@@ -35,6 +41,32 @@ def read_optimized_network(path: Path) -> list[MclEdge]:
                 )
             )
     return edges
+
+
+def stream_optimized_network_to_abc(input_path: Path, output_path: Path) -> NetworkStats:
+    ensure_dir(output_path.parent)
+    nodes: set[int] = set()
+    edge_count = 0
+    with input_path.open("r", encoding="utf-8") as source, output_path.open("w", encoding="utf-8", newline="") as target:
+        header = source.readline().rstrip("\n").split("\t")
+        weight_field = "final_weight" if "final_weight" in header else "weight"
+        required = ["source_protein_index", "target_protein_index", weight_field]
+        missing = [field for field in required if field not in header]
+        if missing:
+            raise ValueError(f"Missing fields in {input_path}: {', '.join(missing)}")
+        index = {field: header.index(field) for field in header}
+        for raw_line in source:
+            if not raw_line.strip():
+                continue
+            fields = raw_line.rstrip("\n").split("\t")
+            source_id = int(fields[index["source_protein_index"]])
+            target_id = int(fields[index["target_protein_index"]])
+            weight = float(fields[index[weight_field]])
+            nodes.add(source_id)
+            nodes.add(target_id)
+            edge_count += 1
+            target.write(f"{source_id}\t{target_id}\t{weight:.6g}\n")
+    return NetworkStats(node_count=len(nodes), edge_count=edge_count)
 
 
 def write_mcl_abc(path: Path, edges: list[MclEdge]) -> None:

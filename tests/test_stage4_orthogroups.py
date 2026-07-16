@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from nwnet.orthogroups.loader import read_proteins
 from nwnet.orthogroups.pipeline import run_pipeline
 from nwnet.parameters import OrthogroupParameters
 
@@ -75,6 +76,21 @@ class Stage4Tests(unittest.TestCase):
             pairs = (output / "Benchmark" / "ortholog_pairs.tsv").read_text(encoding="utf-8").splitlines()
             self.assertIn("G1|a\tG2|b", pairs)
             self.assertNotIn("G1|a\tG1|d", pairs)
+
+    def test_read_proteins_keeps_only_orthogroup_required_fields(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proteins = Path(tmp) / "proteins.tsv"
+            proteins.write_text(
+                "protein_index\tprotein_id\tgenome_index\tgenome_id\tlocal_protein_id\n"
+                "0\tG1|a\t0\tG1\ta\n",
+                encoding="utf-8",
+            )
+
+            records = read_proteins(proteins)
+
+            self.assertEqual(records[0].protein_id, "G1|a")
+            self.assertEqual(records[0].genome_index, 0)
+            self.assertFalse(hasattr(records[0], "genome_id"))
 
 
 if __name__ == "__main__":

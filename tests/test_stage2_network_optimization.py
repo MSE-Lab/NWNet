@@ -92,6 +92,18 @@ class Stage2Tests(unittest.TestCase):
         weights = {edge.key(): edge.weight for edge in updated}
         self.assertAlmostEqual(weights[(0, 1)], 1.3333333333333333)
 
+    def test_base_filter_returns_lightweight_edges(self) -> None:
+        proteins = _proteins([0, 1])
+        filtered = apply_base_filter(
+            [EdgeRecord(0, 1, 0.9), EdgeRecord(1, 0, 0.8)],
+            proteins,
+            "cutoff",
+            min_weight=0.2,
+        )
+
+        self.assertEqual(filtered[0].__class__.__name__, "WeightedEdge")
+        self.assertFalse(hasattr(filtered[0], "identity"))
+
     def test_direct_cc_pair_jobs_use_only_representative_supported_pairs(self) -> None:
         meta_info = [
             MetaComponentInfo(

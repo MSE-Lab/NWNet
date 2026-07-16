@@ -10,32 +10,36 @@ from nwnet.core.signatures import node_signature, stable_digest
 from nwnet.parameters import MclParameters
 
 from .adaptive import CcMclDecision, decide_cc_action
-from .graph_io import MclEdge, nodes_from_edges, read_clusters, read_optimized_network, write_clusters
+from .graph_io import MclEdge, nodes_from_edges, read_clusters, read_optimized_network, stream_optimized_network_to_abc, write_clusters
 from .jobs import AdaptiveMclJob, is_job_complete, write_done_status, write_failed_status
 from .louvain import component_edge_lists, connected_components, density, require_igraph
-from .mcl_runner import run_mcl
+from .mcl_runner import run_mcl, run_mcl_from_abc
 
 
 def run_pipeline(parameters: MclParameters) -> dict[str, object]:
     stage("Stage 3: MCL clustering")
-    log(f"Reading optimized network: {parameters.input_network}")
-    edges = read_optimized_network(parameters.input_network)
-    log(f"MCL input edges: {len(edges)}")
     log(f"MCL mode: {parameters.mcl_mode}")
     if parameters.mcl_mode == "global":
-        return run_global_pipeline(parameters, edges)
+        return run_global_pipeline(parameters)
     if parameters.mcl_mode == "adaptive":
+        log(f"Reading optimized network: {parameters.input_network}")
+        edges = read_optimized_network(parameters.input_network)
+        log(f"MCL input edges: {len(edges)}")
         return run_adaptive_pipeline(parameters, edges)
     raise ValueError(f"Unsupported mcl_mode: {parameters.mcl_mode}")
 
 
-def run_global_pipeline(parameters: MclParameters, edges: list[MclEdge]) -> dict[str, object]:
+def run_global_pipeline(parameters: MclParameters) -> dict[str, object]:
     output_dir = parameters.output_dir / "global"
     ensure_dir(parameters.output_dir / "metrics")
     ensure_dir(output_dir)
     mcl_threads = max(1, parameters.cpus)
+    input_path = output_dir / "input_network.tsv"
+    log(f"Streaming optimized network to MCL abc: {input_path}")
+    input_stats = stream_optimized_network_to_abc(parameters.input_network, input_path)
+    log(f"MCL input edges: {input_stats.edge_count}")
     log(f"Global MCL threads: {mcl_threads}")
-    clusters = run_mcl(edges, output_dir, parameters.mcl_executable, parameters.inflation, threads=mcl_threads)
+    clusters = run_mcl_from_abc(input_path, output_dir, parameters.mcl_executable, parameters.inflation, threads=mcl_threads)
     log(f"Global MCL inflation: {parameters.inflation}")
     log(f"Global MCL clusters: {len(clusters)}")
     write_clusters(output_dir / "clusters.tsv", clusters)
@@ -49,11 +53,18 @@ def run_global_pipeline(parameters: MclParameters, edges: list[MclEdge]) -> dict
             "mcl_threads": mcl_threads,
         },
     )
-    write_metrics(parameters, edges, clusters, [], mode="global")
+    write_metrics(
+        parameters,
+        input_node_count=input_stats.node_count,
+        input_edge_count=input_stats.edge_count,
+        clusters=clusters,
+        decisions=[],
+        mode="global",
+    )
     return {
         "mcl_mode": "global",
-        "input_node_count": len(nodes_from_edges(edges)),
-        "input_edge_count": len(edges),
+        "input_node_count": input_stats.node_count,
+        "input_edge_count": input_stats.edge_count,
         "cluster_count": len(clusters),
     }
 
@@ -178,7 +189,14 @@ def run_adaptive_pipeline(parameters: MclParameters, edges: list[MclEdge]) -> di
         },
     )
     write_adaptive_cc_metrics(metrics_dir / "adaptive_cc_metrics.tsv", decisions)
-    write_metrics(parameters, edges, clusters, decisions, mode="adaptive")
+    write_metrics(
+        parameters,
+        input_node_count=len(nodes_from_edges(edges)),
+        input_edge_count=len(edges),
+        clusters=clusters,
+        decisions=decisions,
+        mode="adaptive",
+    )
     return {
         "mcl_mode": "adaptive",
         "input_node_count": len(nodes_from_edges(edges)),
@@ -264,7 +282,8 @@ def write_adaptive_cc_metrics(path: Path, decisions: list[CcMclDecision]) -> Non
 
 def write_metrics(
     parameters: MclParameters,
-    edges: list[MclEdge],
+    input_node_count: int,
+    input_edge_count: int,
     clusters: list[list[int]],
     decisions: list[CcMclDecision],
     mode: str,
@@ -273,8 +292,8 @@ def write_metrics(
         parameters.output_dir / "metrics" / "mcl_metrics.json",
         {
             "mcl_mode": mode,
-            "input_node_count": len(nodes_from_edges(edges)),
-            "input_edge_count": len(edges),
+            "input_node_count": input_node_count,
+            "input_edge_count": input_edge_count,
             "cluster_count": len(clusters),
             "cluster_sizes": sorted([len(cluster) for cluster in clusters], reverse=True),
             "min_cc_size_for_adaptive_mcl": parameters.min_cc_size_for_adaptive_mcl,

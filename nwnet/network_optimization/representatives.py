@@ -6,7 +6,7 @@ from pathlib import Path
 
 from nwnet.core.io_utils import write_tsv
 
-from .graph_io import EdgeRecord, ProteinInfo
+from .graph_io import ProteinInfo, WeightedEdge
 from .graph_utils import weighted_degree
 from .sequences import extract_sequences, write_indexed_fasta
 
@@ -26,7 +26,7 @@ class RepresentativeRecord:
     layer: int
 
 
-def component_infos(components: list[set[int]], edges: list[EdgeRecord]) -> list[ConnectedComponentInfo]:
+def component_infos(components: list[set[int]], edges: list[WeightedEdge]) -> list[ConnectedComponentInfo]:
     component_by_node: dict[int, int] = {}
     for cc_id, component in enumerate(components):
         for node in component:
@@ -44,7 +44,7 @@ def component_infos(components: list[set[int]], edges: list[EdgeRecord]) -> list
 
 def select_representatives(
     components: list[ConnectedComponentInfo],
-    edges: list[EdgeRecord],
+    edges: list[WeightedEdge],
     min_cc_size: int,
     min_representatives: int,
     max_representatives: int,

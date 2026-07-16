@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .graph_io import EdgeRecord
+from .graph_io import WeightedEdge
 from .graph_utils import connected_components
 from .representatives import ConnectedComponentInfo
 
@@ -25,19 +25,19 @@ def cc_lookup(components: list[ConnectedComponentInfo]) -> dict[int, int]:
     return lookup
 
 
-def bridge_edges_between_components(edges: list[EdgeRecord], protein_to_cc: dict[int, int]) -> list[EdgeRecord]:
+def bridge_edges_between_components(edges: list[WeightedEdge], protein_to_cc: dict[int, int]) -> list[WeightedEdge]:
     return [edge for edge in edges if protein_to_cc[edge.source] != protein_to_cc[edge.target]]
 
 
 def meta_components(
     components: list[ConnectedComponentInfo],
-    bridge_edges: list[EdgeRecord],
+    bridge_edges: list[WeightedEdge],
     skip_largest: int,
     max_protein_count: int,
 ) -> list[MetaComponentInfo]:
     protein_to_cc = cc_lookup(components)
     meta_edges = [
-        EdgeRecord(protein_to_cc[edge.source], protein_to_cc[edge.target], edge.weight)
+        WeightedEdge(protein_to_cc[edge.source], protein_to_cc[edge.target], edge.weight)
         for edge in bridge_edges
         if protein_to_cc[edge.source] != protein_to_cc[edge.target]
     ]
@@ -100,7 +100,7 @@ def cc_pair_jobs(meta_info: list[MetaComponentInfo]) -> list[tuple[int, int, int
 
 def direct_cc_pair_jobs(
     meta_info: list[MetaComponentInfo],
-    bridge_edges: list[EdgeRecord],
+    bridge_edges: list[WeightedEdge],
     protein_to_cc: dict[int, int],
 ) -> list[tuple[int, int, int]]:
     cc_to_meta: dict[int, int] = {}

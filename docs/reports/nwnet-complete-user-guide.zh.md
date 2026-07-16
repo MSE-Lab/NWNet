@@ -229,6 +229,7 @@ output/
 
   mcl/
     global/
+      input_network.tsv
       clusters.tsv
       mcl_params.json
     adaptive/
@@ -647,6 +648,8 @@ output/network_optimization/cc_databases/
 - connected components 使用 BFS 邻接集合；Jaccard 直接基于邻居集合计算，不再为每条边显式构造 union 集合。
 - 跨 CC all-to-all 任务只构造一次 `genome_index` 映射并复用。
 - 高频记录对象使用 `slots`，减少每个边对象、hit 对象和蛋白对象的额外内存。
+- 第二部分过滤后的基础边表使用轻量 `WeightedEdge(source, target, weight)`，不再携带后续优化不使用的 identity、coverage、evalue、bitscore。
+- `cutoff` 方法直接以生成器进入无向去重，避免额外构造过滤临时列表。
 - 只用于统计的无向去重边表不再长期保存，只保留 `deduplicated_edge_count`。
 - 大边表在后续不再需要时立即释放；Jaccard 在同一边表中逐条替换，避免额外保留完整副本。
 - 写出优化网络和 MCL 输入网络时使用原地排序，减少 `sorted(...)` 产生的临时完整列表。
@@ -745,7 +748,13 @@ protein_index
 --inflation 1.2
 ```
 
-Global MCL 将整个优化网络直接交给 MCL 聚类。
+Global MCL 将整个优化网络直接交给 MCL 聚类。为了降低内存压力，global 模式不会把完整 `optimized_network.tsv` 读成 Python 边对象列表，而是流式写出 MCL abc 输入文件：
+
+```text
+output/mcl/global/input_network.tsv
+```
+
+随后程序直接把该 abc 文件传给外部 `mcl --abc`。
 
 MCL 线程数：
 
@@ -759,6 +768,7 @@ MCL 线程数：
 
 ```text
 output/mcl/global/clusters.tsv
+output/mcl/global/input_network.tsv
 output/mcl/global/mcl_params.json
 ```
 
@@ -887,6 +897,8 @@ output/mcl/<mcl_mode>/clusters.tsv
 output/mappings/genomes.tsv
 output/mappings/proteins.tsv
 ```
+
+第四阶段读取 `proteins.tsv` 时只保留输出所需的 `protein_index`、`protein_id`、`genome_index`，不再为每个蛋白常驻保存 `genome_id` 和 `local_protein_id`。基因组列名仍来自 `genomes.tsv`。
 
 输出目录：
 
@@ -1289,6 +1301,6 @@ python -m unittest discover -s tests -v
 当前测试结果：
 
 ```text
-Ran 31 tests
+Ran 36 tests
 OK
 ```

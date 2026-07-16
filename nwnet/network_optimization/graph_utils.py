@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from collections import deque
 
-from .graph_io import EdgeRecord
+from .graph_io import WeightedEdge
 
 
-def build_adjacency(edges: list[EdgeRecord]) -> dict[int, set[int]]:
+def build_adjacency(edges: list[WeightedEdge]) -> dict[int, set[int]]:
     adjacency: dict[int, set[int]] = {}
     for edge in edges:
         adjacency.setdefault(edge.source, set()).add(edge.target)
@@ -13,7 +13,7 @@ def build_adjacency(edges: list[EdgeRecord]) -> dict[int, set[int]]:
     return adjacency
 
 
-def connected_components(edges: list[EdgeRecord]) -> list[set[int]]:
+def connected_components(edges: list[WeightedEdge]) -> list[set[int]]:
     adjacency = build_adjacency(edges)
     remaining = set(adjacency)
     components: list[set[int]] = []
@@ -34,11 +34,11 @@ def connected_components(edges: list[EdgeRecord]) -> list[set[int]]:
     return components
 
 
-def edge_count_for_component(edges: list[EdgeRecord], component: set[int]) -> int:
+def edge_count_for_component(edges: list[WeightedEdge], component: set[int]) -> int:
     return sum(1 for edge in edges if edge.source in component and edge.target in component)
 
 
-def weighted_degree(edges: list[EdgeRecord]) -> dict[int, float]:
+def weighted_degree(edges: list[WeightedEdge]) -> dict[int, float]:
     degree: dict[int, float] = {}
     for edge in edges:
         degree[edge.source] = degree.get(edge.source, 0.0) + edge.weight
@@ -46,7 +46,7 @@ def weighted_degree(edges: list[EdgeRecord]) -> dict[int, float]:
     return degree
 
 
-def jaccard_update(edges: list[EdgeRecord]) -> list[EdgeRecord]:
+def jaccard_update(edges: list[WeightedEdge]) -> list[WeightedEdge]:
     adjacency = build_adjacency(edges)
     for index, edge in enumerate(edges):
         source_neighbors = adjacency.get(edge.source, set())
@@ -55,14 +55,10 @@ def jaccard_update(edges: list[EdgeRecord]) -> list[EdgeRecord]:
         union_size = len(source_neighbors) + len(target_neighbors) - common
         jaccard = 0.0 if union_size <= 0 else common / union_size
         edges[index] = (
-            EdgeRecord(
+            WeightedEdge(
                 source=edge.source,
                 target=edge.target,
                 weight=edge.weight * (1.0 + jaccard),
-                identity=edge.identity,
-                coverage=edge.coverage,
-                evalue=edge.evalue,
-                bitscore=edge.bitscore,
             )
         )
     return edges

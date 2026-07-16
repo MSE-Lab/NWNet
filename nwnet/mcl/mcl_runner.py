@@ -19,8 +19,13 @@ def check_mcl_available(executable: str) -> None:
 def run_mcl(edges: list[MclEdge], work_dir: Path, executable: str, inflation: float, threads: int = 1) -> list[list[int]]:
     work_dir.mkdir(parents=True, exist_ok=True)
     input_path = work_dir / "input_network.tsv"
-    raw_output_path = work_dir / "mcl_output.txt"
     write_mcl_abc(input_path, edges)
+    return run_mcl_from_abc(input_path, work_dir, executable, inflation, threads=threads)
+
+
+def run_mcl_from_abc(input_path: Path, work_dir: Path, executable: str, inflation: float, threads: int = 1) -> list[list[int]]:
+    work_dir.mkdir(parents=True, exist_ok=True)
+    raw_output_path = work_dir / "mcl_output.txt"
     mcl_threads = max(1, threads)
     command = [
         executable,

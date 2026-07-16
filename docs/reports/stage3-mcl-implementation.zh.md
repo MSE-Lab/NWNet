@@ -33,7 +33,7 @@ output/mcl/adaptive/clusters.tsv
 
 第三部分完成以下工作：
 
-1. 读取第二部分生成的 `optimized_network.tsv`。
+1. 使用第二部分生成的 `optimized_network.tsv`。
 2. 支持 global MCL：全图一次性运行 MCL。
 3. 支持 adaptive MCL：按 connected component 分别决定是否运行 MCL 和使用什么 inflation。
 4. 小 CC 直接作为一个 cluster 输出。
@@ -59,7 +59,8 @@ igraph>=0.11
 
 第三部分运行时会打印关键进度信息，包括：
 
-- 读取的 `optimized_network.tsv` 路径。
+- global 模式下，从 `optimized_network.tsv` 流式写出的 MCL abc 输入文件路径。
+- adaptive 模式下，读取的 `optimized_network.tsv` 路径。
 - MCL 输入边数和 MCL 模式。
 - Global MCL 的线程数、inflation、cluster 数和输出路径。
 - Adaptive MCL 的 connected component 数量和小 CC 阈值。
@@ -90,6 +91,14 @@ Global MCL 会直接对整个优化网络运行外部 `mcl`：
 ```text
 mcl input_network.tsv --abc -I <inflation> -o mcl_output.txt
 ```
+
+global 模式不会先把完整 `optimized_network.tsv` 读成 Python `MclEdge` 列表，而是流式写出 MCL abc 输入：
+
+```text
+output/mcl/global/input_network.tsv
+```
+
+随后直接把这个 abc 文件传给外部 `mcl`。这样可以避免 global MCL 阶段额外常驻一份完整优化网络边表。
 
 实际命令会使用 MCL 自带线程参数：
 
@@ -261,6 +270,7 @@ output/mcl/
       clusters.tsv
       status.json
   global/
+    input_network.tsv
     clusters.tsv
     mcl_params.json
   metrics/
@@ -350,7 +360,7 @@ python -m unittest discover -s tests -v
 结果：
 
 ```text
-Ran 28 tests
+Ran 36 tests
 OK
 ```
 
@@ -363,3 +373,4 @@ OK
 - adaptive pipeline 可在不调用外部 MCL 的情况下输出小 CC clusters。
 - MCL runner 会向外部 `mcl` 命令传递 `-te <threads>`。
 - Global MCL 会使用 `--cpus` 作为 MCL 线程数。
+- Global MCL 会流式写出 abc 输入文件，不把完整优化网络读成 Python 边列表。
