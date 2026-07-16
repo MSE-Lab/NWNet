@@ -59,7 +59,7 @@ def run_pipeline(parameters: NetworkOptimizationParameters) -> dict[str, object]
 
     started = perf_counter()
     component_sets = connected_components(base_edges)
-    log(f"BFS connected components found: {len(component_sets)} in {format_elapsed(perf_counter() - started)}")
+    log(f"Union-Find connected components found: {len(component_sets)} in {format_elapsed(perf_counter() - started)}")
     started = perf_counter()
     components = component_infos(component_sets, base_edges)
     log(f"CC edge counts computed in {format_elapsed(perf_counter() - started)}")

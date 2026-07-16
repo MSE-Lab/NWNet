@@ -14,7 +14,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from nwnet.network_optimization.graph_io import WeightedEdge
-from nwnet.network_optimization.graph_utils import connected_components, connected_components_union_find
+from nwnet.network_optimization.graph_utils import connected_components, connected_components_bfs
 
 
 ComponentFunction = Callable[[list[WeightedEdge]], list[set[int]]]
@@ -34,8 +34,8 @@ def main() -> int:
     print("case\tmethod\tnodes\tedges\tcomponents\tseconds\tpeak_mb\tresult_hash")
     for case_name, node_count, edges in cases:
         for method_name, function in [
-            ("bfs_adjacency", connected_components),
-            ("union_find", connected_components_union_find),
+            ("bfs_adjacency", connected_components_bfs),
+            ("union_find", connected_components),
         ]:
             result = benchmark_one(function, edges)
             print(

@@ -46,7 +46,7 @@ output/network_optimization/optimized_network.tsv
 
 - 在 `RBH / GBR` 过滤前先构造 `protein_index -> genome_index` 映射，避免在边循环里反复读取对象属性。
 - 不再使用会自动创建空集合的默认字典来记录 best hit，减少无效对象分配。
-- connected components 使用邻接集合 BFS，Jaccard 计算直接使用邻居集合，并用 `|A| + |B| - |A∩B|` 计算并集大小，避免为每条边显式构造 union 集合。
+- connected components 默认使用 Union-Find，不再为 CC 划分构造完整邻接集合；Jaccard 计算直接使用邻居集合，并用 `|A| + |B| - |A∩B|` 计算并集大小，避免为每条边显式构造 union 集合。
 - 跨 CC all-to-all 只构造一次 `genome_index` 映射，传给所有任务复用。
 - 大量出现的边、hit、蛋白、MCL edge 等记录对象使用 `slots`，减少每个 Python 对象的额外字典开销。
 - RBH / cutoff / GBR 过滤后的基础边表会转为轻量 `WeightedEdge(source, target, weight)`，不再携带后续优化不使用的 identity、coverage、evalue、bitscore。
@@ -79,7 +79,7 @@ source_protein_index	target_protein_index	final_weight
 - 蛋白记录数、初始有向边数、无向去重后的边数。
 - 基础网络处理方法：`RBH / cutoff / GBR`。
 - 基础网络边数和 connected component 数量。
-- CC 划分细分耗时：BFS connected components、CC edge counts、connected component metrics 写出。
+- CC 划分细分耗时：Union-Find connected components、CC edge counts、connected component metrics 写出。
 - 选出的代表序列数量，是否执行代表序列比对。
 - 代表序列跨 CC 补边数量。
 - meta-component 数量、被跳过的 meta-component 数量。
@@ -126,10 +126,10 @@ GBR 使用 OrthoFinder 的 `ConnectAllBetterThanAnOrtholog` 思路：阈值不�
 
 ## Connected Components 划分
 
-基础网络的 connected components 使用邻接表 BFS 完成：
+基础网络的 connected components 默认使用 Union-Find 完成：
 
 ```text
-build adjacency -> BFS/queue traversal -> sort components
+scan edges -> union endpoints -> collect roots -> sort components
 ```
 
 时间复杂度接近：
@@ -140,7 +140,7 @@ O(V + E)
 
 其中 `V` 是蛋白节点数，`E` 是基础网络边数。
 
-之前较慢的主要原因不是 BFS 本身，而是 CC 边数统计曾经对每个 CC 都重新扫描全部边，复杂度接近：
+旧 BFS 实现会构造完整邻接表，内存占用高于 Union-Find。之前较慢的主要原因不是 BFS 遍历本身，而是 CC 边数统计曾经对每个 CC 都重新扫描全部边，复杂度接近：
 
 ```text
 O(CC_count * E)
@@ -162,7 +162,7 @@ O(V + E)
 屏幕日志会分别输出：
 
 ```text
-BFS connected components found: <count> in <time>
+Union-Find connected components found: <count> in <time>
 CC edge counts computed in <time>
 Wrote connected component metrics in <time>
 ```
@@ -300,21 +300,21 @@ python benchmarks/benchmark_jaccard.py --network output/network_optimization/opt
 
 初步判断：排序邻接表实现可以明显降低 Jaccard 阶段 Python 峰值内存，但在较大稀疏随机图上可能比当前 `set` 实现慢。因此该方法暂时只作为候选实现和 benchmark 对象，不默认启用。
 
-## Connected Components 候选实现测试
+## Connected Components 默认实现
 
-默认流程仍使用当前 BFS 邻接表实现：
+默认流程使用 Union-Find 实现：
 
 ```text
 connected_components
 ```
 
-新增候选实现：
+旧 BFS 实现保留为 benchmark 对照：
 
 ```text
-connected_components_union_find
+connected_components_bfs
 ```
 
-Union-Find 版本只维护 `parent` 和 `size` 字典，不构造 `dict[int, set[int]]` 完整邻接表。单元测试要求它与 BFS 版本输出完全一致，包括 CC 排序规则：
+Union-Find 版本只维护 `parent` 和 `size` 字典，不构造 `dict[int, set[int]]` 完整邻接表。单元测试要求默认 Union-Find 与旧 BFS 版本输出完全一致，包括 CC 排序规则：
 
 ```text
 先按 size 从大到小，再按最小 protein_index 从小到大
@@ -358,7 +358,7 @@ python benchmarks/benchmark_connected_components.py --network output/network_opt
   union_find     0.080s, peak 1.751 MB
 ```
 
-初步判断：Union-Find 在本地合成图上同时降低内存和提升速度，是比 Jaccard 排序邻接表更适合优先切换的候选方案。当前版本先保留为候选实现和 benchmark 对象，建议在真实数据上验证后再替换默认 CC 划分。
+真实数据测试中，Union-Find 与旧 BFS 的 `components` 和 `result_hash` 完全一致，速度略快，Python 层峰值内存从 44.392 MB 降至 8.929 MB。因此当前版本已将默认 CC 划分切换为 Union-Find。
 
 ## 第二部分输出
 
@@ -448,7 +448,7 @@ python -m unittest discover -s tests -v
 结果：
 
 ```text
-Ran 38 tests
+Ran 39 tests
 OK
 ```
 
@@ -458,3 +458,4 @@ OK
 - 不再将同一个 meta-component 内所有 CC 两两展开。
 - RBH 必须依赖真实双向 hit；单向 hit 不会被错误当成 RBH。
 - GBR 方法使用每个 query 蛋白自己的 RBH 动态阈值，而不是全局最低 RBH 阈值。
+- 默认 connected components 使用 Union-Find，不构造 BFS 邻接表。

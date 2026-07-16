@@ -14,6 +14,10 @@ def build_adjacency(edges: list[WeightedEdge]) -> dict[int, set[int]]:
 
 
 def connected_components(edges: list[WeightedEdge]) -> list[set[int]]:
+    return connected_components_union_find(edges)
+
+
+def connected_components_bfs(edges: list[WeightedEdge]) -> list[set[int]]:
     adjacency = build_adjacency(edges)
     remaining = set(adjacency)
     components: list[set[int]] = []

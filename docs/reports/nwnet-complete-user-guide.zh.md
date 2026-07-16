@@ -546,7 +546,7 @@ GBR 使用类似 OrthoFinder `ConnectAllBetterThanAnOrtholog` 的动态阈值思
 
 ### 8.5 Connected Components
 
-基础网络生成后，程序使用 BFS 划分 connected components。
+基础网络生成后，程序默认使用 Union-Find 划分 connected components，以减少 CC 划分阶段的内存占用。
 
 输出：
 
@@ -645,7 +645,7 @@ output/network_optimization/cc_databases/
 
 - `RBH / GBR` 过滤时先建立 `protein_index -> genome_index` 映射，避免在超大边表里重复查对象属性。
 - best hit 记录不再使用会自动创建空集合的默认字典，减少无效对象分配。
-- connected components 使用 BFS 邻接集合；Jaccard 直接基于邻居集合计算，不再为每条边显式构造 union 集合。
+- connected components 使用 Union-Find，不再为 CC 划分构造完整邻接集合；Jaccard 直接基于邻居集合计算，不再为每条边显式构造 union 集合。
 - 跨 CC all-to-all 任务只构造一次 `genome_index` 映射并复用。
 - 高频记录对象使用 `slots`，减少每个边对象、hit 对象和蛋白对象的额外内存。
 - 第二部分过滤后的基础边表使用轻量 `WeightedEdge(source, target, weight)`，不再携带后续优化不使用的 identity、coverage、evalue、bitscore。

@@ -7,6 +7,8 @@ from pathlib import Path
 from nwnet.network_optimization.base_filters import apply_base_filter, deduplicate_undirected_edges
 from nwnet.network_optimization.graph_io import EdgeRecord, ProteinInfo
 from nwnet.network_optimization.graph_utils import (
+    connected_components,
+    connected_components_bfs,
     connected_components_union_find,
     jaccard_update,
     jaccard_update_sorted_adjacency,
@@ -16,7 +18,6 @@ from nwnet.network_optimization.jobs import CcPairJob, is_job_complete, write_do
 from nwnet.network_optimization.pipeline import cc_fasta_status_path, is_cc_fasta_current, run_pipeline
 from nwnet.network_optimization.meta_graph import MetaComponentInfo, direct_cc_pair_jobs
 from nwnet.network_optimization.representatives import component_infos, select_representatives
-from nwnet.network_optimization.graph_utils import connected_components
 
 
 class Stage2Tests(unittest.TestCase):
@@ -96,7 +97,25 @@ class Stage2Tests(unittest.TestCase):
             EdgeRecord(7, 5, 1.0),
         ]
 
-        self.assertEqual(connected_components_union_find(edges), connected_components(edges))
+        self.assertEqual(connected_components_union_find(edges), connected_components_bfs(edges))
+
+    def test_connected_components_default_uses_union_find_without_adjacency(self) -> None:
+        edges = [
+            EdgeRecord(0, 1, 1.0),
+            EdgeRecord(2, 3, 1.0),
+        ]
+
+        def fail_if_bfs_builds_adjacency(_edges):
+            raise AssertionError("default connected_components should not build adjacency")
+
+        import nwnet.network_optimization.graph_utils as graph_utils
+
+        original = graph_utils.build_adjacency
+        graph_utils.build_adjacency = fail_if_bfs_builds_adjacency
+        try:
+            self.assertEqual(connected_components(edges), [{0, 1}, {2, 3}])
+        finally:
+            graph_utils.build_adjacency = original
 
     def test_jaccard_updates_weight_without_normalization(self) -> None:
         updated = jaccard_update(
