@@ -34,6 +34,24 @@ def connected_components(edges: list[WeightedEdge]) -> list[set[int]]:
     return components
 
 
+def connected_components_union_find(edges: list[WeightedEdge]) -> list[set[int]]:
+    parent: dict[int, int] = {}
+    size: dict[int, int] = {}
+
+    for edge in edges:
+        _add_union_find_node(edge.source, parent, size)
+        _add_union_find_node(edge.target, parent, size)
+        _union(edge.source, edge.target, parent, size)
+
+    components_by_root: dict[int, set[int]] = {}
+    for node in parent:
+        root = _find(node, parent)
+        components_by_root.setdefault(root, set()).add(node)
+    components = list(components_by_root.values())
+    components.sort(key=lambda component: (-len(component), min(component)))
+    return components
+
+
 def edge_count_for_component(edges: list[WeightedEdge], component: set[int]) -> int:
     return sum(1 for edge in edges if edge.source in component and edge.target in component)
 
@@ -128,3 +146,31 @@ def _sorted_intersection_size(left: list[int], right: list[int]) -> int:
         else:
             right_index += 1
     return common
+
+
+def _add_union_find_node(node: int, parent: dict[int, int], size: dict[int, int]) -> None:
+    if node not in parent:
+        parent[node] = node
+        size[node] = 1
+
+
+def _find(node: int, parent: dict[int, int]) -> int:
+    root = node
+    while parent[root] != root:
+        root = parent[root]
+    while parent[node] != node:
+        next_node = parent[node]
+        parent[node] = root
+        node = next_node
+    return root
+
+
+def _union(left: int, right: int, parent: dict[int, int], size: dict[int, int]) -> None:
+    left_root = _find(left, parent)
+    right_root = _find(right, parent)
+    if left_root == right_root:
+        return
+    if size[left_root] < size[right_root]:
+        left_root, right_root = right_root, left_root
+    parent[right_root] = left_root
+    size[left_root] += size[right_root]

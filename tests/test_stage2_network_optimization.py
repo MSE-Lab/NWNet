@@ -6,7 +6,11 @@ from pathlib import Path
 
 from nwnet.network_optimization.base_filters import apply_base_filter, deduplicate_undirected_edges
 from nwnet.network_optimization.graph_io import EdgeRecord, ProteinInfo
-from nwnet.network_optimization.graph_utils import jaccard_update, jaccard_update_sorted_adjacency
+from nwnet.network_optimization.graph_utils import (
+    connected_components_union_find,
+    jaccard_update,
+    jaccard_update_sorted_adjacency,
+)
 from nwnet.parameters import NetworkOptimizationParameters
 from nwnet.network_optimization.jobs import CcPairJob, is_job_complete, write_done_status
 from nwnet.network_optimization.pipeline import cc_fasta_status_path, is_cc_fasta_current, run_pipeline
@@ -80,6 +84,19 @@ class Stage2Tests(unittest.TestCase):
         selected = {(rep.cc_id, rep.protein_index) for rep in reps}
         self.assertIn((0, 0), selected)
         self.assertEqual(len(reps), 4)
+
+    def test_union_find_connected_components_match_bfs_order(self) -> None:
+        edges = [
+            EdgeRecord(10, 11, 1.0),
+            EdgeRecord(11, 12, 1.0),
+            EdgeRecord(0, 1, 1.0),
+            EdgeRecord(1, 2, 1.0),
+            EdgeRecord(5, 6, 1.0),
+            EdgeRecord(6, 7, 1.0),
+            EdgeRecord(7, 5, 1.0),
+        ]
+
+        self.assertEqual(connected_components_union_find(edges), connected_components(edges))
 
     def test_jaccard_updates_weight_without_normalization(self) -> None:
         updated = jaccard_update(

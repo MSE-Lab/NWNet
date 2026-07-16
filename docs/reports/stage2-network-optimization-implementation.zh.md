@@ -300,6 +300,66 @@ python benchmarks/benchmark_jaccard.py --network output/network_optimization/opt
 
 初步判断：排序邻接表实现可以明显降低 Jaccard 阶段 Python 峰值内存，但在较大稀疏随机图上可能比当前 `set` 实现慢。因此该方法暂时只作为候选实现和 benchmark 对象，不默认启用。
 
+## Connected Components 候选实现测试
+
+默认流程仍使用当前 BFS 邻接表实现：
+
+```text
+connected_components
+```
+
+新增候选实现：
+
+```text
+connected_components_union_find
+```
+
+Union-Find 版本只维护 `parent` 和 `size` 字典，不构造 `dict[int, set[int]]` 完整邻接表。单元测试要求它与 BFS 版本输出完全一致，包括 CC 排序规则：
+
+```text
+先按 size 从大到小，再按最小 protein_index 从小到大
+```
+
+本地 benchmark 命令：
+
+```bash
+python benchmarks/benchmark_connected_components.py --cases 1000:5000 3000:20000 8000:60000 12000:120000
+```
+
+真实网络 benchmark 命令：
+
+```bash
+python benchmarks/benchmark_connected_components.py --network output/network_optimization/optimized_network.tsv
+```
+
+如果真实网络太大，可以先抽样：
+
+```bash
+python benchmarks/benchmark_connected_components.py --network output/network_optimization/optimized_network.tsv --max-edges 1000000
+```
+
+当前本地合成网络初步结果：
+
+```text
+1000 nodes / 5000 edges:
+  bfs_adjacency  0.005s, peak 0.799 MB
+  union_find     0.003s, peak 0.110 MB
+
+3000 nodes / 20000 edges:
+  bfs_adjacency  0.022s, peak 2.865 MB
+  union_find     0.011s, peak 0.438 MB
+
+8000 nodes / 60000 edges:
+  bfs_adjacency  0.079s, peak 8.817 MB
+  union_find     0.035s, peak 1.188 MB
+
+12000 nodes / 120000 edges:
+  bfs_adjacency  0.181s, peak 20.936 MB
+  union_find     0.080s, peak 1.751 MB
+```
+
+初步判断：Union-Find 在本地合成图上同时降低内存和提升速度，是比 Jaccard 排序邻接表更适合优先切换的候选方案。当前版本先保留为候选实现和 benchmark 对象，建议在真实数据上验证后再替换默认 CC 划分。
+
 ## 第二部分输出
 
 ```text
@@ -388,7 +448,7 @@ python -m unittest discover -s tests -v
 结果：
 
 ```text
-Ran 36 tests
+Ran 38 tests
 OK
 ```
 
