@@ -8,6 +8,7 @@ from nwnet.initial_network.pipeline import run_pipeline as run_initial_network_p
 from nwnet.mcl.pipeline import run_pipeline as run_mcl_pipeline
 from nwnet.network_optimization.pipeline import run_pipeline as run_network_optimization_pipeline
 from nwnet.orthogroups.pipeline import run_pipeline as run_orthogroup_pipeline
+from nwnet.core.memory import release_memory
 from nwnet.core.progress import configure_log_file, log, stage
 from nwnet.parameters import (
     PipelineParameters,
@@ -118,6 +119,7 @@ def check_final_results_guard(parameters: PipelineParameters) -> None:
 def timed_step(name: str, func):
     started = perf_counter()
     result = func()
+    release_memory()
     elapsed = perf_counter() - started
     log(f"{name} finished in {format_elapsed(elapsed)}")
     return result, elapsed

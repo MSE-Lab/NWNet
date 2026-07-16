@@ -145,6 +145,8 @@ genome_j -> genome_i
 source_protein_index	target_protein_index	weight	identity	coverage	evalue	bitscore
 ```
 
+第一部分合并各个 `alignments/<genome_i>__<genome_j>/hits.tsv` 时采用流式写入：程序逐个读取已完成任务的 `hits.tsv` 并直接写入 `initial_protein_network.tsv`，只保留累计边数，不再先构造完整 `merged_hits` 列表。这可以减少大数据集在第一阶段末尾的峰值内存。
+
 ## 参数来源
 
 参数已经集中到统一文件：
@@ -199,6 +201,7 @@ nwnet/
   core/
     models.py            通用数据结构
     io_utils.py          通用文件 IO
+    memory.py            阶段间内存释放与 Linux malloc_trim
     scheduler.py         CPU 自动调度
 
   alignment/
@@ -228,6 +231,6 @@ python -m unittest discover -s tests -v
 结果：
 
 ```text
-Ran 36 tests
+Ran 41 tests
 OK
 ```

@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from nwnet.core.io_utils import ensure_dir, write_json, write_tsv
+from nwnet.core.memory import release_memory
 from nwnet.core.progress import log, progress_bar, stage
 from nwnet.core.scheduler import choose_cpu_layout
 from nwnet.core.signatures import node_signature, stable_digest
@@ -25,7 +26,10 @@ def run_pipeline(parameters: MclParameters) -> dict[str, object]:
         log(f"Reading optimized network: {parameters.input_network}")
         edges = read_optimized_network(parameters.input_network)
         log(f"MCL input edges: {len(edges)}")
-        return run_adaptive_pipeline(parameters, edges)
+        summary = run_adaptive_pipeline(parameters, edges)
+        del edges
+        release_memory()
+        return summary
     raise ValueError(f"Unsupported mcl_mode: {parameters.mcl_mode}")
 
 
@@ -61,12 +65,15 @@ def run_global_pipeline(parameters: MclParameters) -> dict[str, object]:
         decisions=[],
         mode="global",
     )
-    return {
+    summary = {
         "mcl_mode": "global",
         "input_node_count": input_stats.node_count,
         "input_edge_count": input_stats.edge_count,
         "cluster_count": len(clusters),
     }
+    del clusters
+    release_memory()
+    return summary
 
 
 def run_adaptive_pipeline(parameters: MclParameters, edges: list[MclEdge]) -> dict[str, object]:
@@ -189,24 +196,34 @@ def run_adaptive_pipeline(parameters: MclParameters, edges: list[MclEdge]) -> di
         },
     )
     write_adaptive_cc_metrics(metrics_dir / "adaptive_cc_metrics.tsv", decisions)
+    input_node_count = len(nodes_from_edges(edges))
+    input_edge_count = len(edges)
+    cc_count = len(components)
+    skip_small_cc_count = sum(1 for decision in decisions if decision.mcl_action == "skip_small_cc")
+    default_inflation_cc_count = sum(1 for decision in decisions if decision.mcl_action == "default_inflation")
+    adaptive_inflation_cc_count = sum(1 for decision in decisions if decision.mcl_action == "adaptive_inflation")
+    cluster_count = len(clusters)
     write_metrics(
         parameters,
-        input_node_count=len(nodes_from_edges(edges)),
-        input_edge_count=len(edges),
+        input_node_count=input_node_count,
+        input_edge_count=input_edge_count,
         clusters=clusters,
         decisions=decisions,
         mode="adaptive",
     )
-    return {
+    summary = {
         "mcl_mode": "adaptive",
-        "input_node_count": len(nodes_from_edges(edges)),
-        "input_edge_count": len(edges),
-        "cc_count": len(components),
-        "skip_small_cc_count": sum(1 for decision in decisions if decision.mcl_action == "skip_small_cc"),
-        "default_inflation_cc_count": sum(1 for decision in decisions if decision.mcl_action == "default_inflation"),
-        "adaptive_inflation_cc_count": sum(1 for decision in decisions if decision.mcl_action == "adaptive_inflation"),
-        "cluster_count": len(clusters),
+        "input_node_count": input_node_count,
+        "input_edge_count": input_edge_count,
+        "cc_count": cc_count,
+        "skip_small_cc_count": skip_small_cc_count,
+        "default_inflation_cc_count": default_inflation_cc_count,
+        "adaptive_inflation_cc_count": adaptive_inflation_cc_count,
+        "cluster_count": cluster_count,
     }
+    del components, cc_edges_by_id, decisions_by_cc, clusters, runnable, large_jobs, decisions
+    release_memory()
+    return summary
 
 
 def decide_large_cc_action(

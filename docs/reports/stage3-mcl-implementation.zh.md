@@ -100,6 +100,8 @@ output/mcl/global/input_network.tsv
 
 随后直接把这个 abc 文件传给外部 `mcl`。这样可以避免 global MCL 阶段额外常驻一份完整优化网络边表。
 
+Global MCL 写出 clusters 和 metrics 后会显式释放 cluster 列表，并调用统一内存释放函数。
+
 实际命令会使用 MCL 自带线程参数：
 
 ```text
@@ -145,6 +147,8 @@ large CC: size >= --min-cc-size-for-adaptive-mcl
 ```
 
 小 CC 会直接生成 `skip_small_cc` 决策，不进入 Louvain 分析队列。因此屏幕上的 `Adaptive large CC analysis` 进度条总数只统计大 CC 数量，而不是全部 CC 数量。
+
+Adaptive MCL 需要在 Python 中保留优化网络边表、CC、CC 边表、决策和 cluster 等对象。当前实现会在写出 clusters 和 metrics 后显式删除这些大对象，并调用统一内存释放函数；总流程在每个阶段结束后也会再次尝试释放内存。
 
 大 CC 会先计算：
 
@@ -360,7 +364,7 @@ python -m unittest discover -s tests -v
 结果：
 
 ```text
-Ran 36 tests
+Ran 41 tests
 OK
 ```
 

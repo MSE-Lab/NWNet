@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
-import gc
 from pathlib import Path
 from time import perf_counter
 
 from nwnet.alignment import get_backend
 from nwnet.alignment.hits import parse_indexed_backend_hits, read_hits, write_hits
 from nwnet.core.io_utils import atomic_replace, ensure_dir, read_json, write_json, write_tsv
+from nwnet.core.memory import release_memory
 from nwnet.core.progress import log, progress_bar, stage
 from nwnet.core.scheduler import choose_cpu_layout
 from nwnet.core.signatures import node_signature
@@ -50,7 +50,7 @@ def run_pipeline(parameters: NetworkOptimizationParameters) -> dict[str, object]
     base_edge_count = len(base_edges)
     log(f"Base network edges: {base_edge_count}")
     del initial_edges
-    gc.collect()
+    release_memory()
 
     output_dir = parameters.output_dir
     metrics_dir = output_dir / "metrics"
@@ -122,11 +122,11 @@ def run_pipeline(parameters: NetworkOptimizationParameters) -> dict[str, object]
     cc_pair_edge_count = len(cc_pair_edges)
     log(f"Cross-CC added edges: {cc_pair_edge_count}")
     del components, component_by_id, component_sets, protein_to_cc, proteins
-    gc.collect()
+    release_memory()
 
     combined_edges = deduplicate_undirected_edges(chain_edges(base_edges, representative_edges, cc_pair_edges))
     del base_edges, representative_edges, cc_pair_edges
-    gc.collect()
+    release_memory()
     optimized_edges = jaccard_update(combined_edges)
     del combined_edges
     optimized_edge_count = len(optimized_edges)
@@ -153,8 +153,7 @@ def run_pipeline(parameters: NetworkOptimizationParameters) -> dict[str, object]
         optimized_weight_min,
         optimized_weight_max,
     )
-
-    return {
+    summary = {
         "input_edge_count": input_edge_count,
         "deduplicated_edge_count": deduplicated_edge_count,
         "base_edge_count": base_edge_count,
@@ -166,6 +165,9 @@ def run_pipeline(parameters: NetworkOptimizationParameters) -> dict[str, object]
         "cc_pair_edge_count": cc_pair_edge_count,
         "optimized_edge_count": optimized_edge_count,
     }
+    del optimized_edges
+    release_memory()
+    return summary
 
 
 def run_representative_alignment(

@@ -58,6 +58,7 @@ nwnet/core/
   __init__.py
   models.py
   io_utils.py
+  memory.py
   scheduler.py
   progress.py
   signatures.py
@@ -67,6 +68,7 @@ nwnet/core/
 
 - 通用数据结构。
 - JSON / TSV / 目录创建 / 原子替换等 IO 工具。
+- 阶段间内存释放；在 Linux/glibc 环境下尝试 `malloc_trim(0)`。
 - CPU 自动调度逻辑。
 - 屏幕进度输出工具。
 - 可复用缓存签名工具，用于参数、节点成员集合等稳定校验。
@@ -140,6 +142,7 @@ nwnet/initial_network/
 - 执行基因组对双向比对任务；小世界网络中的一条基因组连接会展开为两个有向 comparison job。
 - 使用 DIAMOND 时缓存 genome-level subject 数据库，减少双向比对中的重复建库开销。
 - 支持断点续接；复用 `hits.tsv` 前会校验 `status.json`、有向基因组对、比对方法以及过滤/权重参数，避免参数变化后误用旧结果。
+- 合并已完成 hits 时流式写入 `initial_protein_network.tsv`，不再构造完整 `merged_hits` 列表。
 - 输出 `initial_protein_network.tsv`。
 
 输出结构：

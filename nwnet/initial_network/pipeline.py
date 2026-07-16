@@ -4,8 +4,9 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from nwnet.alignment import SearchBackend, get_backend
-from nwnet.alignment.hits import parse_backend_hits, read_hits, write_hits
+from nwnet.alignment.hits import iter_hits, parse_backend_hits, read_hits, write_hits
 from nwnet.core.io_utils import atomic_replace, ensure_dir, write_tsv
+from nwnet.core.memory import release_memory
 from nwnet.core.models import AlignmentHit, GenomeRecord, ProteinRecord
 from nwnet.core.progress import log, progress_bar, stage
 from nwnet.core.scheduler import choose_cpu_layout
@@ -82,13 +83,13 @@ def run_pipeline(parameters: InitialNetworkParameters) -> dict[str, object]:
     else:
         log("No pending genome-pair alignments; all completed jobs are reused")
 
-    merged_hits = merge_completed_hits(
+    initial_edge_count = write_initial_network_from_completed_hits(
         parameters.output_dir / "alignments",
+        parameters.output_dir,
         jobs,
         parameters.align_method,
         alignment_parameters,
     )
-    write_initial_network(parameters.output_dir, merged_hits)
     write_job_manifest(
         parameters.output_dir,
         jobs,
@@ -96,20 +97,23 @@ def run_pipeline(parameters: InitialNetworkParameters) -> dict[str, object]:
         align_method=parameters.align_method,
         alignment_parameters=alignment_parameters,
     )
-    log(f"Merged initial protein edges: {len(merged_hits)}")
+    log(f"Merged initial protein edges: {initial_edge_count}")
     log(f"Wrote initial network: {parameters.output_dir / 'initial_network' / 'initial_protein_network.tsv'}")
 
-    return {
+    summary = {
         "genome_count": len(genomes),
         "protein_count": len(proteins),
         "comparison_job_count": len(jobs),
         "pending_job_count": len(pending_jobs),
         "parallel_jobs": layout.parallel_jobs,
         "threads_per_job": layout.threads_per_job,
-        "initial_edge_count": len(merged_hits),
+        "initial_edge_count": initial_edge_count,
         "small_world_warnings": sw_result.warnings,
         "small_world_metrics": sw_result.metrics,
     }
+    del fasta_files, genomes, proteins, jobs, pending_jobs, sw_result
+    release_memory()
+    return summary
 
 
 def make_jobs(genomes: list[GenomeRecord], genome_edges: list[tuple[int, int]]) -> list[ComparisonJob]:
@@ -259,6 +263,46 @@ def merge_completed_hits(
         if is_job_complete(path, job=job, align_method=align_method, parameters=alignment_parameters):
             merged.extend(read_hits(path / "hits.tsv"))
     return merged
+
+
+def write_initial_network_from_completed_hits(
+    alignments_dir: Path,
+    output_dir: Path,
+    jobs: list[ComparisonJob],
+    align_method: str,
+    alignment_parameters: dict[str, object],
+) -> int:
+    path = output_dir / "initial_network" / "initial_protein_network.tsv"
+    ensure_dir(path.parent)
+    count = 0
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        handle.write(
+            "\t".join(
+                ["source_protein_index", "target_protein_index", "weight", "identity", "coverage", "evalue", "bitscore"]
+            )
+            + "\n"
+        )
+        for job in jobs:
+            job_path = job_dir(alignments_dir, job)
+            if not is_job_complete(job_path, job=job, align_method=align_method, parameters=alignment_parameters):
+                continue
+            for hit in iter_hits(job_path / "hits.tsv"):
+                handle.write(
+                    "\t".join(
+                        [
+                            str(hit.query_protein_index),
+                            str(hit.subject_protein_index),
+                            f"{hit.weight:.6g}",
+                            f"{hit.identity:.6g}",
+                            f"{hit.coverage:.6g}",
+                            f"{hit.evalue:.6g}",
+                            f"{hit.bitscore:.6g}",
+                        ]
+                    )
+                    + "\n"
+                )
+                count += 1
+    return count
 
 
 def write_initial_network(output_dir: Path, hits: list[AlignmentHit]) -> None:

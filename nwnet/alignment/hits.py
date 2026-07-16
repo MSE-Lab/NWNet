@@ -166,8 +166,7 @@ def write_hits(path: Path, hits: Iterable[AlignmentHit]) -> None:
     )
 
 
-def read_hits(path: Path) -> list[AlignmentHit]:
-    hits: list[AlignmentHit] = []
+def iter_hits(path: Path):
     with path.open("r", encoding="utf-8") as handle:
         header = handle.readline().rstrip("\n").split("\t")
         required = [
@@ -189,20 +188,21 @@ def read_hits(path: Path) -> list[AlignmentHit]:
             fields = raw_line.rstrip("\n").split("\t")
             if len(fields) < len(header):
                 continue
-            hits.append(
-                AlignmentHit(
-                    query_protein_index=int(fields[index["query_protein_index"]]),
-                    subject_protein_index=int(fields[index["subject_protein_index"]]),
-                    query_genome_index=int(fields[index["query_genome_index"]]),
-                    subject_genome_index=int(fields[index["subject_genome_index"]]),
-                    identity=float(fields[index["identity"]]),
-                    coverage=float(fields[index["coverage"]]),
-                    evalue=float(fields[index["evalue"]]),
-                    bitscore=float(fields[index["bitscore"]]),
-                    weight=float(fields[index["weight"]]),
-                )
+            yield AlignmentHit(
+                query_protein_index=int(fields[index["query_protein_index"]]),
+                subject_protein_index=int(fields[index["subject_protein_index"]]),
+                query_genome_index=int(fields[index["query_genome_index"]]),
+                subject_genome_index=int(fields[index["subject_genome_index"]]),
+                identity=float(fields[index["identity"]]),
+                coverage=float(fields[index["coverage"]]),
+                evalue=float(fields[index["evalue"]]),
+                bitscore=float(fields[index["bitscore"]]),
+                weight=float(fields[index["weight"]]),
             )
-    return hits
+
+
+def read_hits(path: Path) -> list[AlignmentHit]:
+    return list(iter_hits(path))
 
 
 def _parse_indexed_id(raw_id: str, path: Path, line_number: int) -> int:

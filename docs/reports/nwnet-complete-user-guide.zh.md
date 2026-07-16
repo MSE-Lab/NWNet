@@ -465,6 +465,8 @@ bitscore
 
 该文件仍保留有向 hit 信息，第二阶段 RBH / GBR 需要使用方向信息。
 
+生成该文件时，程序会逐个读取已完成比对任务的 `hits.tsv` 并直接写入初始网络，只保留累计边数，不再把所有 hit 先合并成一个完整 Python 列表，从而降低第一阶段末尾的峰值内存。
+
 ## 八、Stage 2：网络优化
 
 相关目录：
@@ -653,6 +655,7 @@ output/network_optimization/cc_databases/
 - 只用于统计的无向去重边表不再长期保存，只保留 `deduplicated_edge_count`。
 - 大边表在后续不再需要时立即释放；Jaccard 在同一边表中逐条替换，避免额外保留完整副本。
 - 写出优化网络和 MCL 输入网络时使用原地排序，减少 `sorted(...)` 产生的临时完整列表。
+- 大对象删除后会调用统一的内存释放函数：先执行 Python GC，在 Linux/glibc 环境下再尝试 `malloc_trim(0)`，让已释放内存更快归还给操作系统。
 
 这些优化不改变结果，只减少 Python 层开销和峰值内存。
 
@@ -755,6 +758,8 @@ output/mcl/global/input_network.tsv
 ```
 
 随后程序直接把该 abc 文件传给外部 `mcl --abc`。
+
+Adaptive MCL 需要在 Python 中分析 CC 结构，因此会读入优化网络；在写出 clusters 和 metrics 后，程序会显式释放 CC、边表、决策和 cluster 等大对象，并在阶段结束时再次尝试回收内存。
 
 MCL 线程数：
 
@@ -1245,6 +1250,7 @@ nwnet/
   core/
     models.py            通用数据结构
     io_utils.py          通用 IO
+    memory.py            阶段间内存释放与 Linux malloc_trim
     scheduler.py         CPU 自动调度
     progress.py          日志和进度条
     signatures.py        节点集合签名
@@ -1301,6 +1307,6 @@ python -m unittest discover -s tests -v
 当前测试结果：
 
 ```text
-Ran 36 tests
+Ran 41 tests
 OK
 ```

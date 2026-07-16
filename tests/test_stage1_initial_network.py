@@ -161,6 +161,31 @@ class Stage1Tests(unittest.TestCase):
             normalized_fasta = output_dir / "mappings" / "genome_fastas" / "0.faa"
             self.assertIn(">G1|a", normalized_fasta.read_text(encoding="utf-8"))
 
+    def test_initial_network_pipeline_streams_completed_hits_without_merge_list(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            input_dir = root / "input"
+            output_dir = root / "output"
+            input_dir.mkdir()
+            _write_fasta(input_dir / "g1.faa", ">G1|a\nMMMMMMMMMM\n")
+            _write_fasta(input_dir / "g2.faa", ">G2|b\nMMMMMMMMMM\n")
+            fake_backend = FakeBackend()
+
+            with (
+                patch("nwnet.initial_network.pipeline.get_backend", return_value=fake_backend),
+                patch(
+                    "nwnet.initial_network.pipeline.merge_completed_hits",
+                    side_effect=AssertionError("initial network should be streamed from completed hit files"),
+                ),
+            ):
+                summary = run_pipeline(
+                    InitialNetworkParameters(input_dir=input_dir, output_dir=output_dir, cpus=4, k=1)
+                )
+
+            self.assertEqual(summary["initial_edge_count"], 2)
+            network = output_dir / "initial_network" / "initial_protein_network.tsv"
+            self.assertIn("0\t1\t0.45", network.read_text(encoding="utf-8"))
+
     def test_cli_run_uses_align_method_parameter(self) -> None:
         parser = build_parser()
         args = parser.parse_args(

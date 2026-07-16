@@ -56,6 +56,7 @@ output/network_optimization/optimized_network.tsv
 - Jaccard 更新在同一边表中逐条替换，不再额外生成第二份完整 `optimized_edges` 副本。
 - 写出 `optimized_network.tsv` 和 MCL 输入网络时使用原地排序，避免 `sorted(...)` 产生完整列表副本。
 - MCL cluster 输出按行写入，不再先构造完整 `rows` 列表。
+- 大对象删除后会调用统一的 `release_memory()`；该函数会先执行 Python GC，并在 Linux/glibc 环境下尝试 `malloc_trim(0)`，促使已释放的堆内存尽快归还给操作系统。
 
 这些优化不改变输出结果，只减少 Python 层重复计算和峰值内存。
 
@@ -425,6 +426,7 @@ nwnet/
   parameters.py          全流程统一参数定义
   pipeline.py            总流程：第一部分 -> 第二部分
   cli.py                 命令行入口
+  core/memory.py         阶段间内存释放与 Linux malloc_trim
 
   network_optimization/
     pipeline.py          第二部分主流程
@@ -448,7 +450,7 @@ python -m unittest discover -s tests -v
 结果：
 
 ```text
-Ran 39 tests
+Ran 41 tests
 OK
 ```
 
