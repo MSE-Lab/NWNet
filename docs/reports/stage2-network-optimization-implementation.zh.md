@@ -244,6 +244,62 @@ final_weight = base_weight * (1 + jaccard)
 
 不进行归一化，因此 `final_weight` 可以大于 1。
 
+### Jaccard 候选实现测试
+
+默认流程仍使用当前 `set` 邻接表实现：
+
+```text
+jaccard_update
+```
+
+为了评估是否可以在不改变结果的情况下降低内存，新增了一个候选实现：
+
+```text
+jaccard_update_sorted_adjacency
+```
+
+该候选实现使用排序邻接表和双指针交集计算，避免为每个节点保存 Python `set`。单元测试会比较它与默认实现的输出权重是否一致；当前不把它切换为默认实现，需要先在真实大数据上 benchmark。
+
+本地 benchmark 命令：
+
+```bash
+python benchmarks/benchmark_jaccard.py --cases 1000:5000 3000:20000 8000:60000 12000:120000
+```
+
+真实网络 benchmark 命令：
+
+```bash
+python benchmarks/benchmark_jaccard.py --network output/network_optimization/optimized_network.tsv
+```
+
+如果真实网络太大，可以先抽样：
+
+```bash
+python benchmarks/benchmark_jaccard.py --network output/network_optimization/optimized_network.tsv --max-edges 1000000
+```
+
+当前本地合成网络初步结果：
+
+```text
+1000 nodes / 5000 edges:
+  set_adjacency     0.036s, peak 1.113 MB
+  sorted_adjacency  0.030s, peak 0.574 MB
+
+3000 nodes / 20000 edges:
+  set_adjacency     0.163s, peak 4.112 MB
+  sorted_adjacency  0.125s, peak 2.213 MB
+
+8000 nodes / 60000 edges:
+  set_adjacency     0.488s, peak 12.506 MB
+  sorted_adjacency  0.512s, peak 6.414 MB
+
+12000 nodes / 120000 edges:
+  set_adjacency     1.025s, peak 28.909 MB
+  sorted_adjacency  1.213s, peak 12.513 MB
+```
+
+初步判断：排序邻接表实现可以明显降低 Jaccard 阶段 Python 峰值内存，但在较大稀疏随机图上可能比当前 `set` 实现慢。因此该方法暂时只作为候选实现和 benchmark 对象，不默认启用。
+
 ## 第二部分输出
 
 ```text

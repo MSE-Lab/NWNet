@@ -64,7 +64,67 @@ def jaccard_update(edges: list[WeightedEdge]) -> list[WeightedEdge]:
     return edges
 
 
+def jaccard_update_sorted_adjacency(edges: list[WeightedEdge]) -> list[WeightedEdge]:
+    adjacency = build_sorted_adjacency(edges)
+    for index, edge in enumerate(edges):
+        source_neighbors = adjacency.get(edge.source, [])
+        target_neighbors = adjacency.get(edge.target, [])
+        common = _sorted_intersection_size(source_neighbors, target_neighbors)
+        union_size = len(source_neighbors) + len(target_neighbors) - common
+        jaccard = 0.0 if union_size <= 0 else common / union_size
+        edges[index] = WeightedEdge(
+            source=edge.source,
+            target=edge.target,
+            weight=edge.weight * (1.0 + jaccard),
+        )
+    return edges
+
+
+def build_sorted_adjacency(edges: list[WeightedEdge]) -> dict[int, list[int]]:
+    adjacency: dict[int, list[int]] = {}
+    for edge in edges:
+        adjacency.setdefault(edge.source, []).append(edge.target)
+        adjacency.setdefault(edge.target, []).append(edge.source)
+    for neighbors in adjacency.values():
+        neighbors.sort()
+        _deduplicate_sorted_in_place(neighbors)
+    return adjacency
+
+
 def _intersection_size(left: set[int], right: set[int]) -> int:
     if len(left) > len(right):
         left, right = right, left
     return sum(1 for node in left if node in right)
+
+
+def _deduplicate_sorted_in_place(values: list[int]) -> None:
+    if not values:
+        return
+    write_index = 1
+    previous = values[0]
+    for read_index in range(1, len(values)):
+        value = values[read_index]
+        if value == previous:
+            continue
+        values[write_index] = value
+        write_index += 1
+        previous = value
+    del values[write_index:]
+
+
+def _sorted_intersection_size(left: list[int], right: list[int]) -> int:
+    left_index = 0
+    right_index = 0
+    common = 0
+    while left_index < len(left) and right_index < len(right):
+        left_value = left[left_index]
+        right_value = right[right_index]
+        if left_value == right_value:
+            common += 1
+            left_index += 1
+            right_index += 1
+        elif left_value < right_value:
+            left_index += 1
+        else:
+            right_index += 1
+    return common

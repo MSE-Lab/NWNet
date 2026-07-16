@@ -6,7 +6,7 @@ from pathlib import Path
 
 from nwnet.network_optimization.base_filters import apply_base_filter, deduplicate_undirected_edges
 from nwnet.network_optimization.graph_io import EdgeRecord, ProteinInfo
-from nwnet.network_optimization.graph_utils import jaccard_update
+from nwnet.network_optimization.graph_utils import jaccard_update, jaccard_update_sorted_adjacency
 from nwnet.parameters import NetworkOptimizationParameters
 from nwnet.network_optimization.jobs import CcPairJob, is_job_complete, write_done_status
 from nwnet.network_optimization.pipeline import cc_fasta_status_path, is_cc_fasta_current, run_pipeline
@@ -91,6 +91,25 @@ class Stage2Tests(unittest.TestCase):
         )
         weights = {edge.key(): edge.weight for edge in updated}
         self.assertAlmostEqual(weights[(0, 1)], 1.3333333333333333)
+
+    def test_sorted_adjacency_jaccard_matches_set_implementation(self) -> None:
+        edges = [
+            EdgeRecord(0, 1, 1.0),
+            EdgeRecord(0, 2, 0.8),
+            EdgeRecord(1, 2, 0.7),
+            EdgeRecord(2, 3, 0.6),
+            EdgeRecord(2, 3, 0.5),
+            EdgeRecord(3, 4, 0.4),
+        ]
+
+        baseline = jaccard_update([EdgeRecord(edge.source, edge.target, edge.weight) for edge in edges])
+        candidate = jaccard_update_sorted_adjacency(
+            [EdgeRecord(edge.source, edge.target, edge.weight) for edge in edges]
+        )
+
+        self.assertEqual([(edge.source, edge.target) for edge in candidate], [(edge.source, edge.target) for edge in baseline])
+        for expected, observed in zip(baseline, candidate):
+            self.assertAlmostEqual(observed.weight, expected.weight)
 
     def test_base_filter_returns_lightweight_edges(self) -> None:
         proteins = _proteins([0, 1])
