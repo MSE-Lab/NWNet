@@ -7,7 +7,7 @@ from .graph_utils import connected_components
 from .representatives import ConnectedComponentInfo
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class MetaComponentInfo:
     meta_component_id: int
     cc_ids: set[int]

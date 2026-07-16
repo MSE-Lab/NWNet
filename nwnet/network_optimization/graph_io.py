@@ -6,7 +6,7 @@ from pathlib import Path
 from nwnet.core.io_utils import write_tsv
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ProteinInfo:
     protein_index: int
     protein_id: str
@@ -15,7 +15,7 @@ class ProteinInfo:
     local_protein_id: str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class EdgeRecord:
     source: int
     target: int
@@ -85,14 +85,16 @@ def read_initial_network(path: Path) -> list[EdgeRecord]:
 
 
 def write_optimized_network(path: Path, edges: list[EdgeRecord]) -> None:
+    edges.sort(key=lambda edge: (edge.source, edge.target, -edge.weight))
     write_tsv(
         path,
         ["source_protein_index", "target_protein_index", "final_weight"],
-        ([edge.source, edge.target, f"{edge.weight:.6g}"] for edge in sorted_edges(edges)),
+        ([edge.source, edge.target, f"{edge.weight:.6g}"] for edge in edges),
     )
 
 
 def write_edge_details(path: Path, edges: list[EdgeRecord]) -> None:
+    edges.sort(key=lambda edge: (edge.source, edge.target, -edge.weight))
     write_tsv(
         path,
         ["source_protein_index", "target_protein_index", "weight", "identity", "coverage", "evalue", "bitscore"],
@@ -106,7 +108,7 @@ def write_edge_details(path: Path, edges: list[EdgeRecord]) -> None:
                 f"{edge.evalue:.6g}",
                 f"{edge.bitscore:.6g}",
             ]
-            for edge in sorted_edges(edges)
+            for edge in edges
         ),
     )
 
@@ -122,4 +124,3 @@ def _optional_float(fields: list[str], index: dict[str, int], field: str, defaul
     if value == "":
         return default
     return float(value)
-

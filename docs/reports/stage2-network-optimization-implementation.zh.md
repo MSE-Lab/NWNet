@@ -34,7 +34,7 @@ output/network_optimization/optimized_network.tsv
 9. 使用 Jaccard 对最终边权进行结构修饰。
 10. 输出第三部分 MCL 使用的优化网络。
 
-## 性能重点
+## 性能与内存重点
 
 第二部分在大规模数据上最容易慢的地方主要有三个：
 
@@ -42,14 +42,20 @@ output/network_optimization/optimized_network.tsv
 2. connected components 与 Jaccard 计算中的邻接结构构造。
 3. 跨 CC all-to-all 任务中对蛋白索引到基因组索引的重复映射。
 
-当前实现已经做了几处直接优化：
+当前实现已经做了几处直接优化和内存优化：
 
 - 在 `RBH / GBR` 过滤前先构造 `protein_index -> genome_index` 映射，避免在边循环里反复读取对象属性。
 - 不再使用会自动创建空集合的默认字典来记录 best hit，减少无效对象分配。
 - connected components 使用邻接集合 BFS，Jaccard 计算直接使用邻居集合，并用 `|A| + |B| - |A∩B|` 计算并集大小，避免为每条边显式构造 union 集合。
 - 跨 CC all-to-all 只构造一次 `genome_index` 映射，传给所有任务复用。
+- 大量出现的边、hit、蛋白、MCL edge 等记录对象使用 `slots`，减少每个 Python 对象的额外字典开销。
+- `deduplicated_edge_count` 只保留计数，不再把无向去重后的完整边表一直保存到阶段结束。
+- `initial_edges`、`base_edges`、`representative_edges`、`cc_pair_edges` 等大对象在不再需要后立即释放。
+- Jaccard 更新在同一边表中逐条替换，不再额外生成第二份完整 `optimized_edges` 副本。
+- 写出 `optimized_network.tsv` 和 MCL 输入网络时使用原地排序，避免 `sorted(...)` 产生完整列表副本。
+- MCL cluster 输出按行写入，不再先构造完整 `rows` 列表。
 
-这些优化不改变输出结果，只减少 Python 层重复计算。
+这些优化不改变输出结果，只减少 Python 层重复计算和峰值内存。
 
 最终输出：
 

@@ -3,10 +3,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from nwnet.core.io_utils import ensure_dir, write_tsv
+from nwnet.core.io_utils import ensure_dir
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class MclEdge:
     source: int
     target: int
@@ -39,17 +39,19 @@ def read_optimized_network(path: Path) -> list[MclEdge]:
 
 def write_mcl_abc(path: Path, edges: list[MclEdge]) -> None:
     ensure_dir(path.parent)
+    edges.sort(key=lambda item: (item.source, item.target))
     with path.open("w", encoding="utf-8", newline="") as handle:
-        for edge in sorted(edges, key=lambda item: (item.source, item.target)):
+        for edge in edges:
             handle.write(f"{edge.source}\t{edge.target}\t{edge.weight:.6g}\n")
 
 
 def write_clusters(path: Path, clusters: list[list[int]]) -> None:
-    rows = []
-    for cluster_id, cluster in enumerate(clusters):
-        for protein_index in sorted(cluster):
-            rows.append([cluster_id, protein_index])
-    write_tsv(path, ["cluster_id", "protein_index"], rows)
+    ensure_dir(path.parent)
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        handle.write("cluster_id\tprotein_index\n")
+        for cluster_id, cluster in enumerate(clusters):
+            for protein_index in sorted(cluster):
+                handle.write(f"{cluster_id}\t{protein_index}\n")
 
 
 def read_clusters(path: Path) -> list[list[int]]:

@@ -9,7 +9,7 @@ from nwnet.core.io_utils import write_json, write_tsv
 from nwnet.core.models import GenomeRecord
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class SmallWorldResult:
     edges: list[tuple[int, int]]
     k: int

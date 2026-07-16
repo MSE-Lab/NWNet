@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class InitialNetworkParameters:
     input_dir: Path
     output_dir: Path
@@ -21,7 +21,7 @@ class InitialNetworkParameters:
     force: bool = False
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class NetworkOptimizationParameters:
     input_network: Path
     proteins_tsv: Path
@@ -43,7 +43,7 @@ class NetworkOptimizationParameters:
     force: bool = False
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class MclParameters:
     input_network: Path
     output_dir: Path
@@ -58,7 +58,7 @@ class MclParameters:
     force: bool = False
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class OrthogroupParameters:
     clusters_tsv: Path
     genomes_tsv: Path
@@ -67,7 +67,7 @@ class OrthogroupParameters:
     benchmark_export: str = "none"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class PipelineParameters:
     input_dir: Path
     output_dir: Path

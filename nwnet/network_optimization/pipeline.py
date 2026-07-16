@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import gc
 from pathlib import Path
 from time import perf_counter
 
@@ -11,7 +12,7 @@ from nwnet.core.progress import log, progress_bar, stage
 from nwnet.core.scheduler import choose_cpu_layout
 from nwnet.core.signatures import node_signature
 
-from .base_filters import apply_base_filter, deduplicate_undirected_edges
+from .base_filters import apply_base_filter, count_deduplicated_undirected_edges, deduplicate_undirected_edges
 from .graph_io import EdgeRecord, ProteinInfo, read_initial_network, read_proteins, write_edge_details, write_optimized_network
 from .graph_utils import connected_components, jaccard_update
 from .jobs import CcPairJob, is_job_complete, write_done_status, write_failed_status
@@ -35,12 +36,16 @@ def run_pipeline(parameters: NetworkOptimizationParameters) -> dict[str, object]
     log(f"Protein records: {len(proteins)}")
     log(f"Reading initial network: {parameters.input_network}")
     initial_edges = read_initial_network(parameters.input_network)
-    log(f"Initial edges: {len(initial_edges)}")
-    deduplicated = deduplicate_undirected_edges(initial_edges)
-    log(f"Deduplicated undirected edges: {len(deduplicated)}")
+    input_edge_count = len(initial_edges)
+    log(f"Initial edges: {input_edge_count}")
+    deduplicated_edge_count = count_deduplicated_undirected_edges(initial_edges)
+    log(f"Deduplicated undirected edges: {deduplicated_edge_count}")
     log(f"Base network method: {parameters.network_method}")
     base_edges = apply_base_filter(initial_edges, proteins, parameters.network_method, parameters.min_weight)
-    log(f"Base network edges: {len(base_edges)}")
+    base_edge_count = len(base_edges)
+    log(f"Base network edges: {base_edge_count}")
+    del initial_edges
+    gc.collect()
 
     output_dir = parameters.output_dir
     metrics_dir = output_dir / "metrics"
@@ -57,6 +62,10 @@ def run_pipeline(parameters: NetworkOptimizationParameters) -> dict[str, object]
     write_connected_components(metrics_dir / "connected_components.tsv", components)
     log(f"Wrote connected component metrics in {format_elapsed(perf_counter() - started)}")
     log(f"Base connected components: {len(components)}")
+    base_cc_count = len(components)
+    skipped_small_cc_count = sum(
+        1 for component in components if len(component.nodes) < parameters.min_cc_size_for_representatives
+    )
 
     representatives = select_representatives(
         components,
@@ -66,7 +75,8 @@ def run_pipeline(parameters: NetworkOptimizationParameters) -> dict[str, object]
         max_representatives=parameters.max_representatives,
     )
     write_representatives(output_dir / "representatives.tsv", representatives, proteins)
-    log(f"Selected representatives: {len(representatives)}")
+    representative_count = len(representatives)
+    log(f"Selected representatives: {representative_count}")
     if representatives:
         write_representative_fasta(output_dir / "representatives.faa", parameters.sequence_fasta, representatives, proteins)
         log(f"Wrote representatives FASTA: {output_dir / 'representatives.faa'}")
@@ -74,7 +84,8 @@ def run_pipeline(parameters: NetworkOptimizationParameters) -> dict[str, object]
     protein_to_cc = cc_lookup(components)
     representative_edges = run_representative_alignment(parameters, representatives, proteins, protein_to_cc)
     write_edge_details(output_dir / "representative_hits.tsv", representative_edges)
-    log(f"Representative bridge edges: {len(representative_edges)}")
+    representative_edge_count = len(representative_edges)
+    log(f"Representative bridge edges: {representative_edge_count}")
 
     meta_bridge_edges = bridge_edges_between_components(representative_edges, protein_to_cc)
     meta_info = meta_components(
@@ -84,8 +95,10 @@ def run_pipeline(parameters: NetworkOptimizationParameters) -> dict[str, object]
         parameters.max_meta_component_protein_count,
     )
     write_meta_components(metrics_dir / "meta_components.tsv", meta_info)
-    log(f"Meta-components: {len(meta_info)}")
-    log(f"Skipped meta-components: {sum(1 for info in meta_info if info.skipped)}")
+    meta_component_count = len(meta_info)
+    skipped_meta_component_count = sum(1 for info in meta_info if info.skipped)
+    log(f"Meta-components: {meta_component_count}")
+    log(f"Skipped meta-components: {skipped_meta_component_count}")
 
     component_by_id = {component.cc_id: component for component in components}
     cc_jobs = [
@@ -98,41 +111,55 @@ def run_pipeline(parameters: NetworkOptimizationParameters) -> dict[str, object]
         )
         for meta_id, left, right in direct_cc_pair_jobs(meta_info, meta_bridge_edges, protein_to_cc)
     ]
-    log(f"Cross-CC all-to-all jobs: {len(cc_jobs)}")
+    cc_pair_job_count = len(cc_jobs)
+    log(f"Cross-CC all-to-all jobs: {cc_pair_job_count}")
     cc_pair_edges = run_cc_pair_jobs(parameters, cc_jobs, components, proteins)
-    log(f"Cross-CC added edges: {len(cc_pair_edges)}")
+    cc_pair_edge_count = len(cc_pair_edges)
+    log(f"Cross-CC added edges: {cc_pair_edge_count}")
+    del components, component_by_id, component_sets, protein_to_cc, proteins
+    gc.collect()
 
-    combined_edges = deduplicate_undirected_edges(base_edges + representative_edges + cc_pair_edges)
+    combined_edges = deduplicate_undirected_edges(chain_edges(base_edges, representative_edges, cc_pair_edges))
+    del base_edges, representative_edges, cc_pair_edges
+    gc.collect()
     optimized_edges = jaccard_update(combined_edges)
+    del combined_edges
+    optimized_edge_count = len(optimized_edges)
+    optimized_weight_min = min((edge.weight for edge in optimized_edges), default=0.0)
+    optimized_weight_max = max((edge.weight for edge in optimized_edges), default=0.0)
     write_optimized_network(output_dir / "optimized_network.tsv", optimized_edges)
-    log(f"Optimized edges after Jaccard update: {len(optimized_edges)}")
+    log(f"Optimized edges after Jaccard update: {optimized_edge_count}")
     log(f"Wrote optimized network: {output_dir / 'optimized_network.tsv'}")
     write_metrics(
         metrics_dir / "network_optimization_metrics.json",
         parameters,
-        initial_edges,
-        deduplicated,
-        base_edges,
-        components,
-        representatives,
-        representative_edges,
-        meta_info,
-        cc_jobs,
-        cc_pair_edges,
-        optimized_edges,
+        input_edge_count,
+        deduplicated_edge_count,
+        base_edge_count,
+        base_cc_count,
+        skipped_small_cc_count,
+        representative_count,
+        representative_edge_count,
+        meta_component_count,
+        skipped_meta_component_count,
+        cc_pair_job_count,
+        cc_pair_edge_count,
+        optimized_edge_count,
+        optimized_weight_min,
+        optimized_weight_max,
     )
 
     return {
-        "input_edge_count": len(initial_edges),
-        "deduplicated_edge_count": len(deduplicated),
-        "base_edge_count": len(base_edges),
-        "base_cc_count": len(components),
-        "representative_count": len(representatives),
-        "representative_edge_count": len(representative_edges),
-        "meta_component_count": len(meta_info),
-        "cc_pair_job_count": len(cc_jobs),
-        "cc_pair_edge_count": len(cc_pair_edges),
-        "optimized_edge_count": len(optimized_edges),
+        "input_edge_count": input_edge_count,
+        "deduplicated_edge_count": deduplicated_edge_count,
+        "base_edge_count": base_edge_count,
+        "base_cc_count": base_cc_count,
+        "representative_count": representative_count,
+        "representative_edge_count": representative_edge_count,
+        "meta_component_count": meta_component_count,
+        "cc_pair_job_count": cc_pair_job_count,
+        "cc_pair_edge_count": cc_pair_edge_count,
+        "optimized_edge_count": optimized_edge_count,
     }
 
 
@@ -456,39 +483,46 @@ def write_meta_components(path: Path, meta_info: list[MetaComponentInfo]) -> Non
 def write_metrics(
     path: Path,
     parameters: NetworkOptimizationParameters,
-    initial_edges: list[EdgeRecord],
-    deduplicated: list[EdgeRecord],
-    base_edges: list[EdgeRecord],
-    components: list[ConnectedComponentInfo],
-    representatives,
-    representative_edges: list[EdgeRecord],
-    meta_info: list[MetaComponentInfo],
-    cc_jobs: list[CcPairJob],
-    cc_pair_edges: list[EdgeRecord],
-    optimized_edges: list[EdgeRecord],
+    input_edge_count: int,
+    deduplicated_edge_count: int,
+    base_edge_count: int,
+    base_cc_count: int,
+    skipped_small_cc_count: int,
+    representative_count: int,
+    representative_edge_count: int,
+    meta_component_count: int,
+    skipped_meta_component_count: int,
+    cc_pair_job_count: int,
+    cc_pair_edge_count: int,
+    optimized_edge_count: int,
+    optimized_weight_min: float,
+    optimized_weight_max: float,
 ) -> None:
     write_json(
         path,
         {
             "network_method": parameters.network_method,
-            "input_edge_count": len(initial_edges),
-            "deduplicated_edge_count": len(deduplicated),
-            "base_edge_count": len(base_edges),
-            "base_cc_count": len(components),
-            "skipped_small_cc_count": sum(
-                1 for component in components if len(component.nodes) < parameters.min_cc_size_for_representatives
-            ),
-            "representative_count": len(representatives),
-            "representative_edge_count": len(representative_edges),
-            "meta_component_count": len(meta_info),
-            "skipped_meta_component_count": sum(1 for info in meta_info if info.skipped),
-            "cc_pair_job_count": len(cc_jobs),
-            "cc_pair_added_edge_count": len(cc_pair_edges),
-            "optimized_edge_count": len(optimized_edges),
-            "optimized_weight_min": min((edge.weight for edge in optimized_edges), default=0.0),
-            "optimized_weight_max": max((edge.weight for edge in optimized_edges), default=0.0),
+            "input_edge_count": input_edge_count,
+            "deduplicated_edge_count": deduplicated_edge_count,
+            "base_edge_count": base_edge_count,
+            "base_cc_count": base_cc_count,
+            "skipped_small_cc_count": skipped_small_cc_count,
+            "representative_count": representative_count,
+            "representative_edge_count": representative_edge_count,
+            "meta_component_count": meta_component_count,
+            "skipped_meta_component_count": skipped_meta_component_count,
+            "cc_pair_job_count": cc_pair_job_count,
+            "cc_pair_added_edge_count": cc_pair_edge_count,
+            "optimized_edge_count": optimized_edge_count,
+            "optimized_weight_min": optimized_weight_min,
+            "optimized_weight_max": optimized_weight_max,
         },
     )
+
+
+def chain_edges(*edge_groups: list[EdgeRecord]):
+    for edges in edge_groups:
+        yield from edges
 
 
 def format_elapsed(seconds: float) -> str:

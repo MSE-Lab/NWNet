@@ -6,7 +6,7 @@ from pathlib import Path
 from nwnet.core.io_utils import read_json, write_json
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class CcPairJob:
     meta_component_id: int
     left_cc_id: int

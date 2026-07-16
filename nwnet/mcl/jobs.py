@@ -7,7 +7,7 @@ from typing import Any
 from nwnet.core.io_utils import read_json, write_json
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class AdaptiveMclJob:
     cc_id: int
     node_signature: str

@@ -4,14 +4,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class GenomeInfo:
     genome_index: int
     genome_id: str
     fasta_path: str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ProteinInfo:
     protein_index: int
     protein_id: str
@@ -94,4 +94,3 @@ def read_cluster_members(path: Path) -> dict[int, list[int]]:
             assigned[protein_index] = cluster_id
             clusters.setdefault(cluster_id, []).append(protein_index)
     return {cluster_id: sorted(members) for cluster_id, members in clusters.items()}
-

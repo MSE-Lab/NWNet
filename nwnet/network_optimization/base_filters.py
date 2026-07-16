@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 from .graph_io import EdgeRecord, ProteinInfo, normalize_edge
 
 
-def deduplicate_undirected_edges(edges: list[EdgeRecord]) -> list[EdgeRecord]:
+def deduplicate_undirected_edges(edges: Iterable[EdgeRecord]) -> list[EdgeRecord]:
     best: dict[tuple[int, int], EdgeRecord] = {}
     for edge in edges:
         if edge.source == edge.target:
@@ -14,6 +16,15 @@ def deduplicate_undirected_edges(edges: list[EdgeRecord]) -> list[EdgeRecord]:
         if current is None or normalized.weight > current.weight:
             best[(source, target)] = normalized
     return list(best.values())
+
+
+def count_deduplicated_undirected_edges(edges: Iterable[EdgeRecord]) -> int:
+    seen: set[tuple[int, int]] = set()
+    for edge in edges:
+        if edge.source == edge.target:
+            continue
+        seen.add(normalize_edge(edge.source, edge.target))
+    return len(seen)
 
 
 def apply_base_filter(

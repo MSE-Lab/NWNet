@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from .loader import GenomeInfo, ProteinInfo
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class OrthogroupRecord:
     og_id: str
     original_cluster_id: int
@@ -58,4 +58,3 @@ def singlecopy_orthogroups(orthogroups: list[OrthogroupRecord], genomes: list[Ge
         if all(count == 1 for count in counts.values()):
             result.append(og)
     return result
-

@@ -7,7 +7,7 @@ from .graph_io import MclEdge
 from .louvain import density, louvain_communities, modularity
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class CcMclDecision:
     cc_id: int
     nodes: set[int]

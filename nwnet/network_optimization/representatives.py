@@ -11,14 +11,14 @@ from .graph_utils import weighted_degree
 from .sequences import extract_sequences, write_indexed_fasta
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ConnectedComponentInfo:
     cc_id: int
     nodes: set[int]
     edge_count: int
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class RepresentativeRecord:
     cc_id: int
     protein_index: int

@@ -48,14 +48,13 @@ def weighted_degree(edges: list[EdgeRecord]) -> dict[int, float]:
 
 def jaccard_update(edges: list[EdgeRecord]) -> list[EdgeRecord]:
     adjacency = build_adjacency(edges)
-    updated: list[EdgeRecord] = []
-    for edge in edges:
+    for index, edge in enumerate(edges):
         source_neighbors = adjacency.get(edge.source, set())
         target_neighbors = adjacency.get(edge.target, set())
         common = _intersection_size(source_neighbors, target_neighbors)
         union_size = len(source_neighbors) + len(target_neighbors) - common
         jaccard = 0.0 if union_size <= 0 else common / union_size
-        updated.append(
+        edges[index] = (
             EdgeRecord(
                 source=edge.source,
                 target=edge.target,
@@ -66,7 +65,7 @@ def jaccard_update(edges: list[EdgeRecord]) -> list[EdgeRecord]:
                 bitscore=edge.bitscore,
             )
         )
-    return updated
+    return edges
 
 
 def _intersection_size(left: set[int], right: set[int]) -> int:

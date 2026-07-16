@@ -4,14 +4,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class GenomeRecord:
     genome_index: int
     genome_id: str
     fasta_path: Path
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ProteinRecord:
     protein_index: int
     protein_id: str
@@ -21,7 +21,7 @@ class ProteinRecord:
     sequence: str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class AlignmentHit:
     query_protein_index: int
     subject_protein_index: int
@@ -34,7 +34,7 @@ class AlignmentHit:
     weight: float
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class CpuLayout:
     parallel_jobs: int
     threads_per_job: int

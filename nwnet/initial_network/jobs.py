@@ -9,7 +9,7 @@ from nwnet.core.io_utils import read_json, write_json
 from nwnet.core.models import GenomeRecord
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ComparisonJob:
     source: GenomeRecord
     target: GenomeRecord
