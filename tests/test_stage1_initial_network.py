@@ -250,7 +250,6 @@ class Stage1Tests(unittest.TestCase):
                         cpus=4,
                         k=1,
                         min_cc_size_for_representatives=5,
-                        keep_intermediates=True,
                     )
                 )
 
@@ -258,11 +257,11 @@ class Stage1Tests(unittest.TestCase):
             self.assertEqual(summary["network_optimization"]["optimized_edge_count"], 1)
             self.assertEqual(summary["mcl"]["cluster_count"], 1)
             self.assertEqual(summary["orthogroups"]["orthogroup_count"], 1)
-            self.assertTrue((output_dir / "network_optimization" / "optimized_network.tsv").exists())
-            self.assertTrue((output_dir / "mcl" / "adaptive" / "clusters.tsv").exists())
+            self.assertTrue((output_dir / "intermediates" / "network_optimization" / "optimized_network.tsv").exists())
+            self.assertTrue((output_dir / "intermediates" / "mcl" / "adaptive" / "clusters.tsv").exists())
             self.assertTrue((output_dir / "Orthogroups" / "Orthogroups.txt").exists())
 
-    def test_full_pipeline_cleans_intermediates_by_default(self) -> None:
+    def test_full_pipeline_keeps_intermediates_by_default(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             input_dir = root / "input"
@@ -289,11 +288,46 @@ class Stage1Tests(unittest.TestCase):
 
             self.assertTrue((output_dir / "nwnet.log").exists())
             self.assertTrue((output_dir / "Orthogroups" / "Orthogroups.txt").exists())
+            self.assertTrue((output_dir / "intermediates" / "initial_network").exists())
+            self.assertTrue((output_dir / "intermediates" / "network_optimization").exists())
+            self.assertTrue((output_dir / "intermediates" / "mcl").exists())
+            self.assertTrue((output_dir / "intermediates" / "alignments").exists())
+            self.assertTrue((output_dir / "intermediates" / "mappings").exists())
             self.assertFalse((output_dir / "initial_network").exists())
             self.assertFalse((output_dir / "network_optimization").exists())
             self.assertFalse((output_dir / "mcl").exists())
             self.assertFalse((output_dir / "alignments").exists())
             self.assertFalse((output_dir / "mappings").exists())
+
+    def test_full_pipeline_can_clean_intermediates_when_requested(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            input_dir = root / "input"
+            output_dir = root / "output"
+            input_dir.mkdir()
+            _write_fasta(input_dir / "g1.faa", ">G1|a\nMMMMMMMMMM\n")
+            _write_fasta(input_dir / "g2.faa", ">G2|b\nMMMMMMMMMM\n")
+            fake_backend = FakeBackend()
+
+            with (
+                patch("nwnet.preflight.get_backend", return_value=fake_backend),
+                patch("nwnet.preflight.check_mcl_available"),
+                patch("nwnet.initial_network.pipeline.get_backend", return_value=fake_backend),
+            ):
+                run_full_pipeline(
+                    PipelineParameters(
+                        input_dir=input_dir,
+                        output_dir=output_dir,
+                        cpus=4,
+                        k=1,
+                        min_cc_size_for_representatives=5,
+                        clean_intermediates=True,
+                    )
+                )
+
+            self.assertTrue((output_dir / "nwnet.log").exists())
+            self.assertTrue((output_dir / "Orthogroups" / "Orthogroups.txt").exists())
+            self.assertFalse((output_dir / "intermediates").exists())
 
     def test_full_pipeline_stops_when_final_results_exist_without_force(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

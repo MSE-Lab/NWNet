@@ -162,11 +162,62 @@ UP000000425_122586.fasta -> UP000000425_122586
 
 ## 五、总目录结构
 
-默认完整运行成功后，程序会自动清理中间过程目录，只保留最终结果和日志：
+默认完整运行成功后，程序会保留中间过程目录，方便检查、复用和断点续接。所有过程文件统一放在 `intermediates/` 下；最终结果仍直接放在 `Orthogroups/` 下：
 
 ```text
 output/
   nwnet.log
+  intermediates/
+    mappings/
+      genomes.tsv
+      proteins.tsv
+      protein_sequences.faa
+      genome_fastas/
+
+    genome_network/
+      genome_edges.tsv
+      genome_network_metrics.json
+
+    alignments/
+      databases/
+      0__1/
+        raw_hits.tsv
+        hits.tsv
+        status.json
+
+    manifests/
+      comparison_jobs.tsv
+
+    initial_network/
+      initial_protein_network.tsv
+
+    network_optimization/
+      optimized_network.tsv
+      representatives.tsv
+      representatives.faa
+      representative_hits.tsv
+      representative_alignment/
+      cc_pair_alignments/
+      cc_fastas/
+      cc_databases/
+      metrics/
+        connected_components.tsv
+        meta_components.tsv
+        network_optimization_metrics.json
+
+    mcl/
+      global/
+        input_network.tsv
+        clusters.tsv
+        mcl_params.json
+      adaptive/
+        clusters.tsv
+        mcl_params.json
+      adaptive_jobs/
+      metrics/
+        adaptive_cc_metrics.tsv
+        mcl_metrics.json
+
   Orthogroups/
     Orthogroups.txt
     Summary.txt
@@ -181,65 +232,14 @@ output/
 如果运行时增加：
 
 ```bash
---keep-intermediates
+--clean-intermediates
 ```
 
-则会保留完整过程文件，目录大致如下：
+则流程成功后会删除 `intermediates/`，只保留 `Orthogroups/` 和 `nwnet.log`：
 
 ```text
 output/
   nwnet.log
-
-  mappings/
-    genomes.tsv
-    proteins.tsv
-    protein_sequences.faa
-    genome_fastas/
-
-  genome_network/
-    genome_edges.tsv
-    genome_network_metrics.json
-
-  alignments/
-    databases/
-    0__1/
-      raw_hits.tsv
-      hits.tsv
-      status.json
-
-  manifests/
-    comparison_jobs.tsv
-
-  initial_network/
-    initial_protein_network.tsv
-
-  network_optimization/
-    optimized_network.tsv
-    representatives.tsv
-    representatives.faa
-    representative_hits.tsv
-    representative_alignment/
-    cc_pair_alignments/
-    cc_fastas/
-    cc_databases/
-    metrics/
-      connected_components.tsv
-      meta_components.tsv
-      network_optimization_metrics.json
-
-  mcl/
-    global/
-      input_network.tsv
-      clusters.tsv
-      mcl_params.json
-    adaptive/
-      clusters.tsv
-      mcl_params.json
-    adaptive_jobs/
-    metrics/
-      adaptive_cc_metrics.tsv
-      mcl_metrics.json
-
   Orthogroups/
     Orthogroups.txt
     Summary.txt
@@ -305,7 +305,7 @@ nwnet/alignment/
 主要输出：
 
 ```text
-output/initial_network/initial_protein_network.tsv
+output/intermediates/initial_network/initial_protein_network.tsv
 ```
 
 ### 7.1 映射表
@@ -315,9 +315,9 @@ output/initial_network/initial_protein_network.tsv
 输出文件：
 
 ```text
-output/mappings/genomes.tsv
-output/mappings/proteins.tsv
-output/mappings/protein_sequences.faa
+output/intermediates/mappings/genomes.tsv
+output/intermediates/mappings/proteins.tsv
+output/intermediates/mappings/protein_sequences.faa
 ```
 
 `proteins.tsv` 字段：
@@ -422,7 +422,7 @@ identity
 每个基因组对比对任务输出：
 
 ```text
-output/alignments/<source>__<target>/
+output/intermediates/alignments/<source>__<target>/
   raw_hits.tsv
   hits.tsv
   status.json
@@ -448,7 +448,7 @@ status.json 是否为 done
 ### 7.6 初始网络文件
 
 ```text
-output/initial_network/initial_protein_network.tsv
+output/intermediates/initial_network/initial_protein_network.tsv
 ```
 
 字段：
@@ -478,15 +478,15 @@ nwnet/network_optimization/
 主要输入：
 
 ```text
-output/initial_network/initial_protein_network.tsv
-output/mappings/proteins.tsv
-output/mappings/protein_sequences.faa
+output/intermediates/initial_network/initial_protein_network.tsv
+output/intermediates/mappings/proteins.tsv
+output/intermediates/mappings/protein_sequences.faa
 ```
 
 主要输出：
 
 ```text
-output/network_optimization/optimized_network.tsv
+output/intermediates/network_optimization/optimized_network.tsv
 ```
 
 ### 8.1 基础网络方法
@@ -553,7 +553,7 @@ GBR 使用类似 OrthoFinder `ConnectAllBetterThanAnOrtholog` 的动态阈值思
 输出：
 
 ```text
-output/network_optimization/metrics/connected_components.tsv
+output/intermediates/network_optimization/metrics/connected_components.tsv
 ```
 
 字段：
@@ -600,8 +600,8 @@ ceil(sqrt(CC_size))
 输出：
 
 ```text
-output/network_optimization/representatives.tsv
-output/network_optimization/representatives.faa
+output/intermediates/network_optimization/representatives.tsv
+output/intermediates/network_optimization/representatives.faa
 ```
 
 ### 8.7 代表序列跨 CC 补边
@@ -615,7 +615,7 @@ output/network_optimization/representatives.faa
 输出：
 
 ```text
-output/network_optimization/representative_hits.tsv
+output/intermediates/network_optimization/representative_hits.tsv
 ```
 
 ### 8.8 Meta-component 与跨 CC all-to-all
@@ -634,9 +634,9 @@ output/network_optimization/representative_hits.tsv
 输出：
 
 ```text
-output/network_optimization/cc_pair_alignments/
-output/network_optimization/cc_fastas/
-output/network_optimization/cc_databases/
+output/intermediates/network_optimization/cc_pair_alignments/
+output/intermediates/network_optimization/cc_fastas/
+output/intermediates/network_optimization/cc_databases/
 ```
 
 这一步使用无向网络逻辑，补边结果最终合并为无向边，因此不需要额外做双向重复比对。
@@ -646,6 +646,7 @@ output/network_optimization/cc_databases/
 第二部分已经针对大数据集做了几处提速和降内存：
 
 - `RBH / GBR` 过滤时先建立 `protein_index -> genome_index` 映射，避免在超大边表里重复查对象属性。
+- `initial_protein_network.tsv` 采用多遍流式扫描，统计边数、建立 RBH/GBR best-hit 索引和最终筛选都从文件迭代读取，不再把完整初始边表常驻为 `initial_edges`。
 - best hit 记录不再使用会自动创建空集合的默认字典，减少无效对象分配。
 - connected components 使用 Union-Find，不再为 CC 划分构造完整邻接集合；Jaccard 直接基于邻居集合计算，不再为每条边显式构造 union 集合。
 - 跨 CC all-to-all 任务只构造一次 `genome_index` 映射并复用。
@@ -679,7 +680,7 @@ jaccard = u 和 v 的共同邻居数量 / u 和 v 的所有邻居数量
 最终输出：
 
 ```text
-output/network_optimization/optimized_network.tsv
+output/intermediates/network_optimization/optimized_network.tsv
 ```
 
 字段：
@@ -693,7 +694,7 @@ final_weight
 ### 8.10 网络优化指标
 
 ```text
-output/network_optimization/metrics/network_optimization_metrics.json
+output/intermediates/network_optimization/metrics/network_optimization_metrics.json
 ```
 
 包含：
@@ -727,13 +728,13 @@ nwnet/mcl/
 主要输入：
 
 ```text
-output/network_optimization/optimized_network.tsv
+output/intermediates/network_optimization/optimized_network.tsv
 ```
 
 主要输出：
 
 ```text
-output/mcl/<mcl_mode>/clusters.tsv
+output/intermediates/mcl/<mcl_mode>/clusters.tsv
 ```
 
 字段：
@@ -755,7 +756,7 @@ protein_index
 Global MCL 将整个优化网络直接交给 MCL 聚类。为了降低内存压力，global 模式不会把完整 `optimized_network.tsv` 读成 Python 边对象列表，而是流式写出 MCL abc 输入文件：
 
 ```text
-output/mcl/global/input_network.tsv
+output/intermediates/mcl/global/input_network.tsv
 ```
 
 随后程序直接把该 abc 文件传给外部 `mcl --abc`。
@@ -773,9 +774,9 @@ MCL 线程数：
 输出：
 
 ```text
-output/mcl/global/clusters.tsv
-output/mcl/global/input_network.tsv
-output/mcl/global/mcl_params.json
+output/intermediates/mcl/global/clusters.tsv
+output/intermediates/mcl/global/input_network.tsv
+output/intermediates/mcl/global/mcl_params.json
 ```
 
 ### 9.2 Adaptive MCL
@@ -847,14 +848,14 @@ I_base = I_max - (I_max - I_min) * sqrt(density)
 ### 9.4 Adaptive MCL 输出
 
 ```text
-output/mcl/adaptive/clusters.tsv
-output/mcl/adaptive/mcl_params.json
-output/mcl/adaptive_jobs/
-output/mcl/metrics/adaptive_cc_metrics.tsv
-output/mcl/metrics/mcl_metrics.json
+output/intermediates/mcl/adaptive/clusters.tsv
+output/intermediates/mcl/adaptive/mcl_params.json
+output/intermediates/mcl/adaptive_jobs/
+output/intermediates/mcl/metrics/adaptive_cc_metrics.tsv
+output/intermediates/mcl/metrics/mcl_metrics.json
 ```
 
-`output/mcl/adaptive_jobs/cc_<cc_id>/status.json` 用于 adaptive MCL 断点续接。复用缓存时会同时校验：
+`output/intermediates/mcl/adaptive_jobs/cc_<cc_id>/status.json` 用于 adaptive MCL 断点续接。复用缓存时会同时校验：
 
 ```text
 cc_id
@@ -899,9 +900,9 @@ nwnet/orthogroups/
 主要输入：
 
 ```text
-output/mcl/<mcl_mode>/clusters.tsv
-output/mappings/genomes.tsv
-output/mappings/proteins.tsv
+output/intermediates/mcl/<mcl_mode>/clusters.tsv
+output/intermediates/mappings/genomes.tsv
+output/intermediates/mappings/proteins.tsv
 ```
 
 第四阶段读取 `proteins.tsv` 时只保留输出所需的 `protein_index`、`protein_id`、`genome_index`，不再为每个蛋白常驻保存 `genome_id` 和 `local_protein_id`。基因组列名仍来自 `genomes.tsv`。
@@ -1063,7 +1064,9 @@ proteinA<TAB>proteinB
 --output-dir     输出目录
 --force          强制重跑已完成任务，并允许已有最终结果目录
 --keep-intermediates
-                 成功完成后保留完整过程文件；默认只保留 Orthogroups/ 和 nwnet.log
+                 兼容旧命令的保留参数；当前版本默认保留过程文件
+--clean-intermediates
+                 成功完成后删除 intermediates/，只保留 Orthogroups/ 和 nwnet.log
 ```
 
 ### 11.2 比对参数

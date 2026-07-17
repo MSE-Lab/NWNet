@@ -11,10 +11,10 @@ python -m nwnet run --input-dir <fasta_dir> --output-dir <output_dir>
 内部连接关系：
 
 ```text
-output/network_optimization/optimized_network.tsv
+output/intermediates/network_optimization/optimized_network.tsv
         |
         v
-output/mcl/adaptive/clusters.tsv
+output/intermediates/mcl/adaptive/clusters.tsv
 ```
 
 默认 MCL 模式为：
@@ -75,7 +75,7 @@ igraph>=0.11
 ## 输入文件
 
 ```text
-output/network_optimization/optimized_network.tsv
+output/intermediates/network_optimization/optimized_network.tsv
 ```
 
 字段：
@@ -95,7 +95,7 @@ mcl input_network.tsv --abc -I <inflation> -o mcl_output.txt
 global 模式不会先把完整 `optimized_network.tsv` 读成 Python `MclEdge` 列表，而是流式写出 MCL abc 输入：
 
 ```text
-output/mcl/global/input_network.tsv
+output/intermediates/mcl/global/input_network.tsv
 ```
 
 随后直接把这个 abc 文件传给外部 `mcl`。这样可以避免 global MCL 阶段额外常驻一份完整优化网络边表。
@@ -123,8 +123,8 @@ threads = --cpus
 输出：
 
 ```text
-output/mcl/global/clusters.tsv
-output/mcl/global/mcl_params.json
+output/intermediates/mcl/global/clusters.tsv
+output/intermediates/mcl/global/mcl_params.json
 ```
 
 ## Adaptive MCL
@@ -216,7 +216,7 @@ Adaptive MCL CPU layout: parallel_jobs=<n>, threads_per_job=<t>, used_cpus=<n*t>
 每个 adaptive MCL job 仍然保存在：
 
 ```text
-output/mcl/adaptive_jobs/cc_<cc_id>/
+output/intermediates/mcl/adaptive_jobs/cc_<cc_id>/
 ```
 
 但复用缓存时不只检查 `status.json` 是否为 `done`，还会检查：
@@ -263,7 +263,7 @@ density = 0.00 -> inflation = 2.40
 ## 输出文件
 
 ```text
-output/mcl/
+output/intermediates/mcl/
   adaptive/
     clusters.tsv
     mcl_params.json
@@ -291,7 +291,7 @@ cluster_id	protein_index
 每个 CC 的详细拓扑指标仍然保存在：
 
 ```text
-output/mcl/metrics/adaptive_cc_metrics.tsv
+output/intermediates/mcl/metrics/adaptive_cc_metrics.tsv
 ```
 
 屏幕不再逐行打印每个 CC 的 density、Q 和 action，避免大数据集时日志过长。

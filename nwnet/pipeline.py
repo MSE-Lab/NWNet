@@ -13,6 +13,7 @@ from nwnet.core.progress import configure_log_file, log, stage
 from nwnet.parameters import (
     PipelineParameters,
     initial_parameters,
+    intermediates_dir,
     mcl_parameters,
     network_optimization_parameters,
     orthogroup_parameters,
@@ -36,7 +37,8 @@ def run_pipeline(parameters: PipelineParameters) -> dict[str, object]:
     log(f"CPUs: {parameters.cpus}")
     log(f"Alignment method: {parameters.align_method}")
     log(f"MCL mode: {parameters.mcl_mode}")
-    log(f"Keep intermediates: {parameters.keep_intermediates}")
+    log(f"Intermediates directory: {intermediates_dir(parameters)}")
+    log(f"Clean intermediates after success: {parameters.clean_intermediates}")
     _preflight_result, timings["Preflight checks"] = timed_step("Preflight checks", lambda: check_preflight(parameters))
     initial_summary, timings["Stage 1 initial network"] = timed_step(
         "Stage 1 initial network",
@@ -54,7 +56,7 @@ def run_pipeline(parameters: PipelineParameters) -> dict[str, object]:
         "Stage 4 orthogroup output",
         lambda: run_orthogroup_pipeline(orthogroup_parameters(parameters)),
     )
-    if not parameters.keep_intermediates:
+    if parameters.clean_intermediates:
         _, timings["Cleanup intermediates"] = timed_step(
             "Cleanup intermediates",
             lambda: cleanup_intermediates(parameters.output_dir),
@@ -78,22 +80,13 @@ def run_pipeline(parameters: PipelineParameters) -> dict[str, object]:
 
 
 def cleanup_intermediates(output_dir: Path) -> None:
-    keep_names = {"Orthogroups", "nwnet.log"}
-    removed = 0
+    path = output_dir / "intermediates"
     log("Cleaning intermediate outputs; preserving Orthogroups/ and nwnet.log")
-    for path in output_dir.iterdir():
-        if path.name in keep_names:
-            continue
-        if path.is_dir():
-            shutil.rmtree(path, ignore_errors=True)
-            removed += 1
-        else:
-            try:
-                path.unlink()
-                removed += 1
-            except FileNotFoundError:
-                pass
-    log(f"Removed intermediate top-level entries: {removed}")
+    if not path.exists():
+        log("No intermediates directory found")
+        return
+    shutil.rmtree(path, ignore_errors=True)
+    log(f"Removed intermediates directory: {path}")
 
 
 def check_final_results_guard(parameters: PipelineParameters) -> None:

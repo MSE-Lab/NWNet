@@ -13,9 +13,9 @@ python -m nwnet run --input-dir <fasta_dir> --output-dir <output_dir>
 内部连接关系：
 
 ```text
-output/mcl/<mcl_mode>/clusters.tsv
-output/mappings/genomes.tsv
-output/mappings/proteins.tsv
+output/intermediates/mcl/<mcl_mode>/clusters.tsv
+output/intermediates/mappings/genomes.tsv
+output/intermediates/mappings/proteins.tsv
         |
         v
 output/Orthogroups/
@@ -47,9 +47,9 @@ output/Orthogroups/
 ## 输入文件
 
 ```text
-output/mcl/<mcl_mode>/clusters.tsv
-output/mappings/genomes.tsv
-output/mappings/proteins.tsv
+output/intermediates/mcl/<mcl_mode>/clusters.tsv
+output/intermediates/mappings/genomes.tsv
+output/intermediates/mappings/proteins.tsv
 ```
 
 内存优化：第四部分读取 `proteins.tsv` 时只保留结果输出实际需要的 `protein_index`、`protein_id`、`genome_index`。`genome_id` 和 `local_protein_id` 仍保留在映射文件中，但不会为每个蛋白常驻到第四部分的 Python 对象中。

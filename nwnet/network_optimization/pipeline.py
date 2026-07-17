@@ -13,12 +13,11 @@ from nwnet.core.scheduler import choose_cpu_layout
 from nwnet.core.signatures import node_signature
 
 from .base_filters import (
-    apply_base_filter,
-    count_deduplicated_undirected_edges,
+    apply_base_filter_from_file,
     deduplicate_detailed_undirected_edges,
     deduplicate_undirected_edges,
 )
-from .graph_io import EdgeRecord, ProteinInfo, WeightedEdge, read_initial_network, read_proteins, write_edge_details, write_optimized_network
+from .graph_io import EdgeRecord, ProteinInfo, WeightedEdge, iter_initial_network, normalize_edge, read_initial_network, read_proteins, write_edge_details, write_optimized_network
 from .graph_utils import connected_components, jaccard_update
 from .jobs import CcPairJob, is_job_complete, write_done_status, write_failed_status
 from .meta_graph import MetaComponentInfo, bridge_edges_between_components, cc_lookup, direct_cc_pair_jobs, meta_components
@@ -40,16 +39,18 @@ def run_pipeline(parameters: NetworkOptimizationParameters) -> dict[str, object]
     proteins = read_proteins(parameters.proteins_tsv)
     log(f"Protein records: {len(proteins)}")
     log(f"Reading initial network: {parameters.input_network}")
-    initial_edges = read_initial_network(parameters.input_network)
-    input_edge_count = len(initial_edges)
+    input_edge_count, deduplicated_edge_count = initial_network_counts(parameters.input_network)
     log(f"Initial edges: {input_edge_count}")
-    deduplicated_edge_count = count_deduplicated_undirected_edges(initial_edges)
     log(f"Deduplicated undirected edges: {deduplicated_edge_count}")
     log(f"Base network method: {parameters.network_method}")
-    base_edges = apply_base_filter(initial_edges, proteins, parameters.network_method, parameters.min_weight)
+    base_edges = apply_base_filter_from_file(
+        parameters.input_network,
+        proteins,
+        parameters.network_method,
+        parameters.min_weight,
+    )
     base_edge_count = len(base_edges)
     log(f"Base network edges: {base_edge_count}")
-    del initial_edges
     release_memory()
 
     output_dir = parameters.output_dir
@@ -168,6 +169,16 @@ def run_pipeline(parameters: NetworkOptimizationParameters) -> dict[str, object]
     del optimized_edges
     release_memory()
     return summary
+
+
+def initial_network_counts(path: Path) -> tuple[int, int]:
+    edge_count = 0
+    seen: set[tuple[int, int]] = set()
+    for edge in iter_initial_network(path):
+        edge_count += 1
+        if edge.source != edge.target:
+            seen.add(normalize_edge(edge.source, edge.target))
+    return edge_count, len(seen)
 
 
 def run_representative_alignment(

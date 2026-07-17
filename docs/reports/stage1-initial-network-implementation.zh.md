@@ -96,26 +96,27 @@ P14835
 
 ```text
 output/
-  mappings/
-    genomes.tsv
-    proteins.tsv
-    protein_sequences.faa
-    genome_fastas/
-      0.faa
-  genome_network/
-    genome_edges.tsv
-    genome_network_metrics.json
-  alignments/
-    databases/
-      diamond/
-        genome_0.dmnd
-    <genome_i>__<genome_j>/
-      hits.tsv
-      status.json
-  manifests/
-    comparison_jobs.tsv
-  initial_network/
-    initial_protein_network.tsv
+  intermediates/
+    mappings/
+      genomes.tsv
+      proteins.tsv
+      protein_sequences.faa
+      genome_fastas/
+        0.faa
+    genome_network/
+      genome_edges.tsv
+      genome_network_metrics.json
+    alignments/
+      databases/
+        diamond/
+          genome_0.dmnd
+      <genome_i>__<genome_j>/
+        hits.tsv
+        status.json
+    manifests/
+      comparison_jobs.tsv
+    initial_network/
+      initial_protein_network.tsv
 ```
 
 `proteins.tsv` 字段：
@@ -137,7 +138,7 @@ genome_j -> genome_i
 
 因此 `alignments/<genome_i>__<genome_j>/hits.tsv` 保留真实 query/subject 方向，后续 RBH 会基于这些有向 hit 判断，不再用单向结果推断反向 best hit。
 
-当 `--align-method diamond` 时，第一部分会在 `output/alignments/databases/diamond/` 为每个作为 subject 的基因组缓存一个 DIAMOND 数据库。同一个 subject genome 被多个查询任务使用时会复用数据库，减少双向比对带来的重复建库开销。
+当 `--align-method diamond` 时，第一部分会在 `output/intermediates/alignments/databases/diamond/` 为每个作为 subject 的基因组缓存一个 DIAMOND 数据库。同一个 subject genome 被多个查询任务使用时会复用数据库，减少双向比对带来的重复建库开销。
 
 `initial_protein_network.tsv` 字段：
 

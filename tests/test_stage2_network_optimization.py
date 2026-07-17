@@ -255,6 +255,44 @@ class Stage2Tests(unittest.TestCase):
             self.assertIn("final_weight", optimized.read_text(encoding="utf-8"))
             self.assertTrue((output_dir / "metrics" / "network_optimization_metrics.json").exists())
 
+    def test_pipeline_streams_initial_network_without_full_edge_list(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            proteins_tsv = root / "proteins.tsv"
+            initial_network = root / "initial.tsv"
+            sequence_fasta = root / "protein_sequences.faa"
+            output_dir = root / "network_optimization"
+            proteins_tsv.write_text(
+                "protein_index\tprotein_id\tgenome_index\tgenome_id\tlocal_protein_id\n"
+                "0\tG1|a\t0\tG1\ta\n"
+                "1\tG2|b\t1\tG2\tb\n",
+                encoding="utf-8",
+            )
+            initial_network.write_text(
+                "source_protein_index\ttarget_protein_index\tweight\tidentity\tcoverage\tevalue\tbitscore\n"
+                "0\t1\t0.5\t50\t1.0\t1e-20\t100\n"
+                "1\t0\t0.5\t50\t1.0\t1e-20\t100\n",
+                encoding="utf-8",
+            )
+            sequence_fasta.write_text(">0|G1|a\nMMMM\n>1|G2|b\nMMMM\n", encoding="utf-8")
+
+            with patch(
+                "nwnet.network_optimization.pipeline.read_initial_network",
+                side_effect=AssertionError("Stage 2 should stream initial_network.tsv"),
+            ):
+                summary = run_pipeline(
+                    NetworkOptimizationParameters(
+                        input_network=initial_network,
+                        proteins_tsv=proteins_tsv,
+                        sequence_fasta=sequence_fasta,
+                        output_dir=output_dir,
+                        network_method="rbh",
+                        min_cc_size_for_representatives=5,
+                    )
+                )
+
+            self.assertEqual(summary["optimized_edge_count"], 1)
+
     def test_cc_pair_resume_requires_matching_signature_and_parameters(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -96,7 +96,8 @@ class PipelineParameters:
     inflation_min: float = 1.2
     inflation_max: float = 2.4
     benchmark_export: str = "none"
-    keep_intermediates: bool = False
+    keep_intermediates: bool = True
+    clean_intermediates: bool = False
 
 
 def add_pipeline_arguments(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -135,7 +136,12 @@ def add_pipeline_arguments(subparsers: argparse._SubParsersAction[argparse.Argum
     run.add_argument(
         "--keep-intermediates",
         action="store_true",
-        help="Keep intermediate files and directories after a successful full pipeline run. Default: false.",
+        help="Deprecated compatibility flag; intermediate files are kept by default under <output-dir>/intermediates.",
+    )
+    run.add_argument(
+        "--clean-intermediates",
+        action="store_true",
+        help="Remove <output-dir>/intermediates after a successful full pipeline run. Default: false.",
     )
 
 
@@ -167,8 +173,13 @@ def pipeline_parameters_from_args(args: argparse.Namespace) -> PipelineParameter
         inflation_min=args.inflation_min,
         inflation_max=args.inflation_max,
         benchmark_export=args.benchmark_export,
-        keep_intermediates=args.keep_intermediates,
+        keep_intermediates=True,
+        clean_intermediates=args.clean_intermediates,
     )
+
+
+def intermediates_dir(parameters: PipelineParameters) -> Path:
+    return parameters.output_dir / "intermediates"
 
 
 def parse_network_method(value: str) -> str:
@@ -181,9 +192,10 @@ def parse_network_method(value: str) -> str:
 
 
 def mcl_parameters(parameters: PipelineParameters) -> MclParameters:
+    intermediate_root = intermediates_dir(parameters)
     return MclParameters(
-        input_network=parameters.output_dir / "network_optimization" / "optimized_network.tsv",
-        output_dir=parameters.output_dir / "mcl",
+        input_network=intermediate_root / "network_optimization" / "optimized_network.tsv",
+        output_dir=intermediate_root / "mcl",
         mcl_mode=parameters.mcl_mode,
         mcl_executable=parameters.mcl_executable,
         inflation=parameters.inflation,
@@ -197,10 +209,11 @@ def mcl_parameters(parameters: PipelineParameters) -> MclParameters:
 
 
 def orthogroup_parameters(parameters: PipelineParameters) -> OrthogroupParameters:
+    intermediate_root = intermediates_dir(parameters)
     return OrthogroupParameters(
-        clusters_tsv=parameters.output_dir / "mcl" / parameters.mcl_mode / "clusters.tsv",
-        genomes_tsv=parameters.output_dir / "mappings" / "genomes.tsv",
-        proteins_tsv=parameters.output_dir / "mappings" / "proteins.tsv",
+        clusters_tsv=intermediate_root / "mcl" / parameters.mcl_mode / "clusters.tsv",
+        genomes_tsv=intermediate_root / "mappings" / "genomes.tsv",
+        proteins_tsv=intermediate_root / "mappings" / "proteins.tsv",
         output_dir=parameters.output_dir / "Orthogroups",
         benchmark_export=parameters.benchmark_export,
     )
@@ -209,7 +222,7 @@ def orthogroup_parameters(parameters: PipelineParameters) -> OrthogroupParameter
 def initial_parameters(parameters: PipelineParameters) -> InitialNetworkParameters:
     return InitialNetworkParameters(
         input_dir=parameters.input_dir,
-        output_dir=parameters.output_dir,
+        output_dir=intermediates_dir(parameters),
         align_method=parameters.align_method,
         cpus=parameters.cpus,
         k=parameters.k,
@@ -224,11 +237,12 @@ def initial_parameters(parameters: PipelineParameters) -> InitialNetworkParamete
 
 
 def network_optimization_parameters(parameters: PipelineParameters) -> NetworkOptimizationParameters:
+    intermediate_root = intermediates_dir(parameters)
     return NetworkOptimizationParameters(
-        input_network=parameters.output_dir / "initial_network" / "initial_protein_network.tsv",
-        proteins_tsv=parameters.output_dir / "mappings" / "proteins.tsv",
-        sequence_fasta=parameters.output_dir / "mappings" / "protein_sequences.faa",
-        output_dir=parameters.output_dir / "network_optimization",
+        input_network=intermediate_root / "initial_network" / "initial_protein_network.tsv",
+        proteins_tsv=intermediate_root / "mappings" / "proteins.tsv",
+        sequence_fasta=intermediate_root / "mappings" / "protein_sequences.faa",
+        output_dir=intermediate_root / "network_optimization",
         align_method=parameters.align_method,
         cpus=parameters.cpus,
         network_method=parameters.network_method,

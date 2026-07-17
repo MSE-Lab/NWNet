@@ -102,14 +102,14 @@ optimized_network.tsv   union_find      45543   239392  4573        1.261248  8.
 
 ```bash
 python benchmarks/benchmark_connected_components.py \
-  --network output/network_optimization/optimized_network.tsv
+  --network output/intermediates/network_optimization/optimized_network.tsv
 ```
 
 先抽样 100 万条边：
 
 ```bash
 python benchmarks/benchmark_connected_components.py \
-  --network output/network_optimization/optimized_network.tsv \
+  --network output/intermediates/network_optimization/optimized_network.tsv \
   --max-edges 1000000
 ```
 

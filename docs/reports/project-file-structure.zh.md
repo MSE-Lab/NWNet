@@ -149,26 +149,27 @@ nwnet/initial_network/
 
 ```text
 output/
-  mappings/
-    genomes.tsv
-    proteins.tsv
-    protein_sequences.faa
-    genome_fastas/
-      0.faa
-  genome_network/
-    genome_edges.tsv
-    genome_network_metrics.json
-  alignments/
-    databases/
-      diamond/
-        genome_0.dmnd
-    <genome_i>__<genome_j>/
-      hits.tsv
-      status.json
-  manifests/
-    comparison_jobs.tsv
-  initial_network/
-    initial_protein_network.tsv
+  intermediates/
+    mappings/
+      genomes.tsv
+      proteins.tsv
+      protein_sequences.faa
+      genome_fastas/
+        0.faa
+    genome_network/
+      genome_edges.tsv
+      genome_network_metrics.json
+    alignments/
+      databases/
+        diamond/
+          genome_0.dmnd
+      <genome_i>__<genome_j>/
+        hits.tsv
+        status.json
+    manifests/
+      comparison_jobs.tsv
+    initial_network/
+      initial_protein_network.tsv
 ```
 
 ## 第二部分：网络优化
@@ -205,7 +206,7 @@ nwnet/network_optimization/
 输出结构：
 
 ```text
-output/network_optimization/
+output/intermediates/network_optimization/
   optimized_network.tsv
   representatives.faa
   representatives.tsv
@@ -263,7 +264,7 @@ igraph>=0.11
 输出：
 
 ```text
-output/mcl/
+output/intermediates/mcl/
   global/
     input_network.tsv
     clusters.tsv

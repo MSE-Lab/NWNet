@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from collections.abc import Iterator
 from pathlib import Path
 
 from nwnet.core.io_utils import write_tsv
@@ -62,7 +63,10 @@ def read_proteins(path: Path) -> dict[int, ProteinInfo]:
 
 
 def read_initial_network(path: Path) -> list[EdgeRecord]:
-    edges: list[EdgeRecord] = []
+    return list(iter_initial_network(path))
+
+
+def iter_initial_network(path: Path) -> Iterator[EdgeRecord]:
     with path.open("r", encoding="utf-8") as handle:
         header = handle.readline().rstrip("\n").split("\t")
         required = ["source_protein_index", "target_protein_index", "weight"]
@@ -74,18 +78,15 @@ def read_initial_network(path: Path) -> list[EdgeRecord]:
             if not raw_line.strip():
                 continue
             fields = raw_line.rstrip("\n").split("\t")
-            edges.append(
-                EdgeRecord(
-                    source=int(fields[index["source_protein_index"]]),
-                    target=int(fields[index["target_protein_index"]]),
-                    weight=float(fields[index["weight"]]),
-                    identity=_optional_float(fields, index, "identity"),
-                    coverage=_optional_float(fields, index, "coverage"),
-                    evalue=_optional_float(fields, index, "evalue", default=1.0),
-                    bitscore=_optional_float(fields, index, "bitscore"),
-                )
+            yield EdgeRecord(
+                source=int(fields[index["source_protein_index"]]),
+                target=int(fields[index["target_protein_index"]]),
+                weight=float(fields[index["weight"]]),
+                identity=_optional_float(fields, index, "identity"),
+                coverage=_optional_float(fields, index, "coverage"),
+                evalue=_optional_float(fields, index, "evalue", default=1.0),
+                bitscore=_optional_float(fields, index, "bitscore"),
             )
-    return edges
 
 
 def write_optimized_network(path: Path, edges: list[WeightedEdge]) -> None:

@@ -52,14 +52,14 @@ case              method            seconds   peak_mb
 
 ```bash
 python benchmarks/benchmark_jaccard.py \
-  --network output/network_optimization/optimized_network.tsv
+  --network output/intermediates/network_optimization/optimized_network.tsv
 ```
 
 如果完整网络太大，可以先抽样：
 
 ```bash
 python benchmarks/benchmark_jaccard.py \
-  --network output/network_optimization/optimized_network.tsv \
+  --network output/intermediates/network_optimization/optimized_network.tsv \
   --max-edges 1000000
 ```
 

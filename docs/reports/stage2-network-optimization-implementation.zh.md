@@ -11,12 +11,12 @@ python -m nwnet run --input-dir <fasta_dir> --output-dir <output_dir>
 内部连接关系为：
 
 ```text
-output/initial_network/initial_protein_network.tsv
-output/mappings/proteins.tsv
-output/mappings/protein_sequences.faa
+output/intermediates/initial_network/initial_protein_network.tsv
+output/intermediates/mappings/proteins.tsv
+output/intermediates/mappings/protein_sequences.faa
         |
         v
-output/network_optimization/optimized_network.tsv
+output/intermediates/network_optimization/optimized_network.tsv
 ```
 
 ## 第二部分功能
@@ -45,6 +45,7 @@ output/network_optimization/optimized_network.tsv
 当前实现已经做了几处直接优化和内存优化：
 
 - 在 `RBH / GBR` 过滤前先构造 `protein_index -> genome_index` 映射，避免在边循环里反复读取对象属性。
+- `initial_protein_network.tsv` 采用多遍流式扫描：统计边数、RBH/GBR best-hit 建索引和最终筛选都从文件迭代读取，不再先构造完整 `initial_edges` 大列表。
 - 不再使用会自动创建空集合的默认字典来记录 best hit，减少无效对象分配。
 - connected components 默认使用 Union-Find，不再为 CC 划分构造完整邻接集合；Jaccard 计算直接使用邻居集合，并用 `|A| + |B| - |A∩B|` 计算并集大小，避免为每条边显式构造 union 集合。
 - 跨 CC all-to-all 只构造一次 `genome_index` 映射，传给所有任务复用。
@@ -53,7 +54,7 @@ output/network_optimization/optimized_network.tsv
 - `RBH / GBR` 在判断保留边时直接维护无向边最大权重表，不再先构造完整 retained 边列表再二次去重，避免在基础网络筛选末尾形成一份额外的大边表。
 - `cutoff` 网络方法直接用生成器传给无向去重，不再先构造一份过滤后的临时列表。
 - `deduplicated_edge_count` 只保留计数，不再把无向去重后的完整边表一直保存到阶段结束。
-- `initial_edges`、`base_edges`、`representative_edges`、`cc_pair_edges` 等大对象在不再需要后立即释放。
+- `base_edges`、`representative_edges`、`cc_pair_edges` 等大对象在不再需要后立即释放。
 - Jaccard 更新在同一边表中逐条替换，不再额外生成第二份完整 `optimized_edges` 副本。
 - 写出 `optimized_network.tsv` 和 MCL 输入网络时使用原地排序，避免 `sorted(...)` 产生完整列表副本。
 - MCL cluster 输出按行写入，不再先构造完整 `rows` 列表。
@@ -64,7 +65,7 @@ output/network_optimization/optimized_network.tsv
 最终输出：
 
 ```text
-output/network_optimization/optimized_network.tsv
+output/intermediates/network_optimization/optimized_network.tsv
 ```
 
 字段：
@@ -190,7 +191,7 @@ ceil(sqrt(CC_size))
 代表序列来自第一部分保留的：
 
 ```text
-output/mappings/protein_sequences.faa
+output/intermediates/mappings/protein_sequences.faa
 ```
 
 代表序列 FASTA header：
@@ -225,8 +226,8 @@ parallel_jobs = min(--cpus, pending_job_count)
 为了减少重复 IO 和建库开销，第二部分会缓存：
 
 ```text
-output/network_optimization/cc_fastas/
-output/network_optimization/cc_databases/diamond/
+output/intermediates/network_optimization/cc_fastas/
+output/intermediates/network_optimization/cc_databases/diamond/
 ```
 
 - `cc_fastas/`：每个参与补边的 CC 只提取并写出一次 FASTA。
@@ -271,13 +272,13 @@ python benchmarks/benchmark_jaccard.py --cases 1000:5000 3000:20000 8000:60000 1
 真实网络 benchmark 命令：
 
 ```bash
-python benchmarks/benchmark_jaccard.py --network output/network_optimization/optimized_network.tsv
+python benchmarks/benchmark_jaccard.py --network output/intermediates/network_optimization/optimized_network.tsv
 ```
 
 如果真实网络太大，可以先抽样：
 
 ```bash
-python benchmarks/benchmark_jaccard.py --network output/network_optimization/optimized_network.tsv --max-edges 1000000
+python benchmarks/benchmark_jaccard.py --network output/intermediates/network_optimization/optimized_network.tsv --max-edges 1000000
 ```
 
 当前本地合成网络初步结果：
@@ -331,13 +332,13 @@ python benchmarks/benchmark_connected_components.py --cases 1000:5000 3000:20000
 真实网络 benchmark 命令：
 
 ```bash
-python benchmarks/benchmark_connected_components.py --network output/network_optimization/optimized_network.tsv
+python benchmarks/benchmark_connected_components.py --network output/intermediates/network_optimization/optimized_network.tsv
 ```
 
 如果真实网络太大，可以先抽样：
 
 ```bash
-python benchmarks/benchmark_connected_components.py --network output/network_optimization/optimized_network.tsv --max-edges 1000000
+python benchmarks/benchmark_connected_components.py --network output/intermediates/network_optimization/optimized_network.tsv --max-edges 1000000
 ```
 
 当前本地合成网络初步结果：
@@ -365,7 +366,7 @@ python benchmarks/benchmark_connected_components.py --network output/network_opt
 ## 第二部分输出
 
 ```text
-output/network_optimization/
+output/intermediates/network_optimization/
   optimized_network.tsv
   representatives.faa
   representatives.tsv
