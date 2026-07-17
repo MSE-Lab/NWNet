@@ -8,13 +8,7 @@ from .graph_io import EdgeRecord, ProteinInfo, WeightedEdge, normalize_edge
 def deduplicate_undirected_edges(edges: Iterable[WeightedEdge]) -> list[WeightedEdge]:
     best: dict[tuple[int, int], WeightedEdge] = {}
     for edge in edges:
-        if edge.source == edge.target:
-            continue
-        source, target = normalize_edge(edge.source, edge.target)
-        normalized = WeightedEdge(source, target, edge.weight)
-        current = best.get((source, target))
-        if current is None or normalized.weight > current.weight:
-            best[(source, target)] = normalized
+        _record_undirected_best(edge, best)
     return list(best.values())
 
 
@@ -64,7 +58,7 @@ def filter_rbh(edges: list[EdgeRecord], proteins: dict[int, ProteinInfo]) -> lis
         target_genome = genome_by_protein[edge.target]
         _record_best(edge.source, edge.target, target_genome, edge.weight, best_weight, directed_hits)
 
-    retained: list[EdgeRecord] = []
+    retained_best: dict[tuple[int, int], WeightedEdge] = {}
     for edge in edges:
         source_genome = genome_by_protein[edge.source]
         target_genome = genome_by_protein[edge.target]
@@ -76,8 +70,8 @@ def filter_rbh(edges: list[EdgeRecord], proteins: dict[int, ProteinInfo]) -> lis
             and edge.target in forward
             and edge.source in reverse
         ):
-            retained.append(edge)
-    return deduplicate_undirected_edges(retained)
+            _record_undirected_best(edge, retained_best)
+    return list(retained_best.values())
 
 
 def filter_gbr(edges: list[EdgeRecord], proteins: dict[int, ProteinInfo]) -> list[WeightedEdge]:
@@ -117,7 +111,7 @@ def filter_gbr(edges: list[EdgeRecord], proteins: dict[int, ProteinInfo]) -> lis
                 threshold_by_query[edge.source] = edge.weight
 
     epsilon = 1e-12
-    retained: list[EdgeRecord] = []
+    retained_best: dict[tuple[int, int], WeightedEdge] = {}
     for edge in edges:
         if edge.source == edge.target:
             continue
@@ -129,8 +123,17 @@ def filter_gbr(edges: list[EdgeRecord], proteins: dict[int, ProteinInfo]) -> lis
         if threshold is None:
             threshold = best_outgoing.get(edge.source, 0.0) + epsilon
         if edge.weight >= threshold:
-            retained.append(edge)
-    return deduplicate_undirected_edges(retained)
+            _record_undirected_best(edge, retained_best)
+    return list(retained_best.values())
+
+
+def _record_undirected_best(edge: WeightedEdge, best: dict[tuple[int, int], WeightedEdge]) -> None:
+    if edge.source == edge.target:
+        return
+    source, target = normalize_edge(edge.source, edge.target)
+    current = best.get((source, target))
+    if current is None or edge.weight > current.weight:
+        best[(source, target)] = WeightedEdge(source, target, edge.weight)
 
 
 def _record_best(

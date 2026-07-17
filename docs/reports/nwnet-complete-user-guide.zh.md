@@ -651,6 +651,7 @@ output/network_optimization/cc_databases/
 - 跨 CC all-to-all 任务只构造一次 `genome_index` 映射并复用。
 - 高频记录对象使用 `slots`，减少每个边对象、hit 对象和蛋白对象的额外内存。
 - 第二部分过滤后的基础边表使用轻量 `WeightedEdge(source, target, weight)`，不再携带后续优化不使用的 identity、coverage、evalue、bitscore。
+- `RBH / GBR` 在判断保留边时直接维护无向边最大权重表，不再先构造完整 retained 边列表再二次去重，减少基础网络筛选阶段的峰值内存。
 - `cutoff` 方法直接以生成器进入无向去重，避免额外构造过滤临时列表。
 - 只用于统计的无向去重边表不再长期保存，只保留 `deduplicated_edge_count`。
 - 大边表在后续不再需要时立即释放；Jaccard 在同一边表中逐条替换，避免额外保留完整副本。

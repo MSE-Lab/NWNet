@@ -3,6 +3,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from nwnet.network_optimization.base_filters import apply_base_filter, deduplicate_undirected_edges
 from nwnet.network_optimization.graph_io import EdgeRecord, ProteinInfo
@@ -54,6 +55,23 @@ class Stage2Tests(unittest.TestCase):
 
         self.assertEqual(rbh, [])
 
+    def test_rbh_deduplicates_retained_edges_without_materializing_retained_list(self) -> None:
+        proteins = _proteins([0, 1])
+        edges = [
+            EdgeRecord(0, 1, 0.8),
+            EdgeRecord(1, 0, 0.7),
+            EdgeRecord(0, 1, 0.9),
+            EdgeRecord(1, 0, 0.9),
+        ]
+
+        with patch(
+            "nwnet.network_optimization.base_filters.deduplicate_undirected_edges",
+            side_effect=AssertionError("RBH should deduplicate retained edges in one pass"),
+        ):
+            rbh = apply_base_filter(edges, proteins, "rbh", min_weight=0.2)
+
+        self.assertEqual({edge.key(): edge.weight for edge in rbh}, {(0, 1): 0.9})
+
     def test_gbr_uses_query_specific_rbh_thresholds(self) -> None:
         proteins = _proteins([0, 0, 1, 1, 2])
         edges = [
@@ -72,6 +90,23 @@ class Stage2Tests(unittest.TestCase):
         filtered = apply_base_filter(edges, proteins, "GBR", min_weight=0.2)
 
         self.assertEqual({edge.key() for edge in filtered}, {(0, 2), (0, 3), (0, 4), (1, 3)})
+
+    def test_gbr_deduplicates_retained_edges_without_materializing_retained_list(self) -> None:
+        proteins = _proteins([0, 1, 2])
+        edges = [
+            EdgeRecord(0, 1, 0.8),
+            EdgeRecord(1, 0, 0.8),
+            EdgeRecord(0, 2, 0.7),
+            EdgeRecord(2, 0, 0.7),
+        ]
+
+        with patch(
+            "nwnet.network_optimization.base_filters.deduplicate_undirected_edges",
+            side_effect=AssertionError("GBR should deduplicate retained edges in one pass"),
+        ):
+            filtered = apply_base_filter(edges, proteins, "GBR", min_weight=0.2)
+
+        self.assertEqual({edge.key(): edge.weight for edge in filtered}, {(0, 1): 0.8, (0, 2): 0.7})
 
     def test_representatives_are_selected_by_weighted_degree_layers(self) -> None:
         edges = [

@@ -50,6 +50,7 @@ output/network_optimization/optimized_network.tsv
 - 跨 CC all-to-all 只构造一次 `genome_index` 映射，传给所有任务复用。
 - 大量出现的边、hit、蛋白、MCL edge 等记录对象使用 `slots`，减少每个 Python 对象的额外字典开销。
 - RBH / cutoff / GBR 过滤后的基础边表会转为轻量 `WeightedEdge(source, target, weight)`，不再携带后续优化不使用的 identity、coverage、evalue、bitscore。
+- `RBH / GBR` 在判断保留边时直接维护无向边最大权重表，不再先构造完整 retained 边列表再二次去重，避免在基础网络筛选末尾形成一份额外的大边表。
 - `cutoff` 网络方法直接用生成器传给无向去重，不再先构造一份过滤后的临时列表。
 - `deduplicated_edge_count` 只保留计数，不再把无向去重后的完整边表一直保存到阶段结束。
 - `initial_edges`、`base_edges`、`representative_edges`、`cc_pair_edges` 等大对象在不再需要后立即释放。
