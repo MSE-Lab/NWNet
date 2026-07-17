@@ -23,14 +23,12 @@ from .graph_io import (
     ProteinInfo,
     WeightedEdge,
     iter_initial_network,
-    pack_undirected_pair,
-    read_initial_network,
     read_proteins,
     read_weighted_network,
     write_edge_details,
     write_optimized_network,
 )
-from .graph_utils import connected_components, jaccard_update
+from .graph_utils import connected_components, jaccard_update_by_connected_component
 from .jobs import CcPairJob, is_job_complete, write_done_status, write_failed_status
 from .meta_graph import MetaComponentInfo, bridge_edges_between_components, cc_lookup, direct_cc_pair_jobs, meta_components
 from nwnet.parameters import NetworkOptimizationParameters
@@ -51,9 +49,8 @@ def run_pipeline(parameters: NetworkOptimizationParameters) -> dict[str, object]
     proteins = read_proteins(parameters.proteins_tsv)
     log(f"Protein records: {len(proteins)}")
     log(f"Reading initial network: {parameters.input_network}")
-    input_edge_count, deduplicated_edge_count = initial_network_counts(parameters.input_network)
+    input_edge_count = initial_network_counts(parameters.input_network)
     log(f"Initial edges: {input_edge_count}")
-    log(f"Deduplicated undirected edges: {deduplicated_edge_count}")
     log(f"Base network method: {parameters.network_method}")
     output_dir = parameters.output_dir
     metrics_dir = output_dir / "metrics"
@@ -142,7 +139,8 @@ def run_pipeline(parameters: NetworkOptimizationParameters) -> dict[str, object]
     combined_edges = deduplicate_undirected_edges(chain_edges(base_edges, representative_edges, cc_pair_edges))
     del base_edges, representative_edges, cc_pair_edges
     release_memory()
-    optimized_edges = jaccard_update(combined_edges)
+    log("Applying Jaccard weight update by connected component")
+    optimized_edges = jaccard_update_by_connected_component(combined_edges)
     del combined_edges
     optimized_edge_count = len(optimized_edges)
     optimized_weight_min = min((edge.weight for edge in optimized_edges), default=0.0)
@@ -154,7 +152,6 @@ def run_pipeline(parameters: NetworkOptimizationParameters) -> dict[str, object]
         metrics_dir / "network_optimization_metrics.json",
         parameters,
         input_edge_count,
-        deduplicated_edge_count,
         base_edge_count,
         base_cc_count,
         skipped_small_cc_count,
@@ -170,7 +167,6 @@ def run_pipeline(parameters: NetworkOptimizationParameters) -> dict[str, object]
     )
     summary = {
         "input_edge_count": input_edge_count,
-        "deduplicated_edge_count": deduplicated_edge_count,
         "base_edge_count": base_edge_count,
         "base_cc_count": base_cc_count,
         "representative_count": representative_count,
@@ -185,14 +181,11 @@ def run_pipeline(parameters: NetworkOptimizationParameters) -> dict[str, object]
     return summary
 
 
-def initial_network_counts(path: Path) -> tuple[int, int]:
+def initial_network_counts(path: Path) -> int:
     edge_count = 0
-    seen: set[int] = set()
     for edge in iter_initial_network(path):
         edge_count += 1
-        if edge.source != edge.target:
-            seen.add(pack_undirected_pair(edge.source, edge.target))
-    return edge_count, len(seen)
+    return edge_count
 
 
 def run_representative_alignment(
@@ -516,7 +509,6 @@ def write_metrics(
     path: Path,
     parameters: NetworkOptimizationParameters,
     input_edge_count: int,
-    deduplicated_edge_count: int,
     base_edge_count: int,
     base_cc_count: int,
     skipped_small_cc_count: int,
@@ -535,7 +527,6 @@ def write_metrics(
         {
             "network_method": parameters.network_method,
             "input_edge_count": input_edge_count,
-            "deduplicated_edge_count": deduplicated_edge_count,
             "base_edge_count": base_edge_count,
             "base_cc_count": base_cc_count,
             "skipped_small_cc_count": skipped_small_cc_count,

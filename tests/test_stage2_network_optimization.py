@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,6 +13,7 @@ from nwnet.network_optimization.graph_utils import (
     connected_components_bfs,
     connected_components_union_find,
     jaccard_update,
+    jaccard_update_by_connected_component,
     jaccard_update_sorted_adjacency,
 )
 from nwnet.parameters import NetworkOptimizationParameters
@@ -182,6 +184,29 @@ class Stage2Tests(unittest.TestCase):
         for expected, observed in zip(baseline, candidate):
             self.assertAlmostEqual(observed.weight, expected.weight)
 
+    def test_componentwise_jaccard_matches_global_without_full_set_adjacency(self) -> None:
+        edges = [
+            EdgeRecord(0, 1, 1.0),
+            EdgeRecord(0, 2, 0.8),
+            EdgeRecord(1, 2, 0.7),
+            EdgeRecord(3, 4, 0.6),
+            EdgeRecord(3, 5, 0.5),
+            EdgeRecord(4, 5, 0.4),
+        ]
+        baseline = jaccard_update([EdgeRecord(edge.source, edge.target, edge.weight) for edge in edges])
+
+        with patch(
+            "nwnet.network_optimization.graph_utils.build_adjacency",
+            side_effect=AssertionError("componentwise Jaccard should not build one global set adjacency"),
+        ):
+            candidate = jaccard_update_by_connected_component(
+                [EdgeRecord(edge.source, edge.target, edge.weight) for edge in edges]
+            )
+
+        self.assertEqual([(edge.source, edge.target) for edge in candidate], [(edge.source, edge.target) for edge in baseline])
+        for expected, observed in zip(baseline, candidate):
+            self.assertAlmostEqual(observed.weight, expected.weight)
+
     def test_base_filter_returns_lightweight_edges(self) -> None:
         proteins = _proteins([0, 1])
         filtered = apply_base_filter(
@@ -253,7 +278,10 @@ class Stage2Tests(unittest.TestCase):
             optimized = output_dir / "optimized_network.tsv"
             self.assertTrue(optimized.exists())
             self.assertIn("final_weight", optimized.read_text(encoding="utf-8"))
-            self.assertTrue((output_dir / "metrics" / "network_optimization_metrics.json").exists())
+            metrics_path = output_dir / "metrics" / "network_optimization_metrics.json"
+            self.assertTrue(metrics_path.exists())
+            metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
+            self.assertNotIn("deduplicated_edge_count", metrics)
 
     def test_pipeline_streams_initial_network_without_full_edge_list(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -277,7 +305,7 @@ class Stage2Tests(unittest.TestCase):
             sequence_fasta.write_text(">0|G1|a\nMMMM\n>1|G2|b\nMMMM\n", encoding="utf-8")
 
             with patch(
-                "nwnet.network_optimization.pipeline.read_initial_network",
+                "nwnet.network_optimization.graph_io.read_initial_network",
                 side_effect=AssertionError("Stage 2 should stream initial_network.tsv"),
             ):
                 summary = run_pipeline(

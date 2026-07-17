@@ -56,6 +56,24 @@ def connected_components_union_find(edges: list[WeightedEdge]) -> list[set[int]]
     return components
 
 
+def connected_component_labels(edges: list[WeightedEdge]) -> tuple[dict[int, int], int]:
+    parent: dict[int, int] = {}
+    size: dict[int, int] = {}
+
+    for edge in edges:
+        _add_union_find_node(edge.source, parent, size)
+        _add_union_find_node(edge.target, parent, size)
+        _union(edge.source, edge.target, parent, size)
+
+    root_to_cc: dict[int, int] = {}
+    node_to_cc: dict[int, int] = {}
+    for node in parent:
+        root = _find(node, parent)
+        cc_id = root_to_cc.setdefault(root, len(root_to_cc))
+        node_to_cc[node] = cc_id
+    return node_to_cc, len(root_to_cc)
+
+
 def edge_count_for_component(edges: list[WeightedEdge], component: set[int]) -> int:
     return sum(1 for edge in edges if edge.source in component and edge.target in component)
 
@@ -100,6 +118,41 @@ def jaccard_update_sorted_adjacency(edges: list[WeightedEdge]) -> list[WeightedE
             weight=edge.weight * (1.0 + jaccard),
         )
     return edges
+
+
+def jaccard_update_by_connected_component(edges: list[WeightedEdge]) -> list[WeightedEdge]:
+    node_to_cc, cc_count = connected_component_labels(edges)
+    edge_indexes_by_cc: list[list[int]] = [[] for _ in range(cc_count)]
+    for edge_index, edge in enumerate(edges):
+        edge_indexes_by_cc[node_to_cc[edge.source]].append(edge_index)
+
+    for edge_indexes in edge_indexes_by_cc:
+        _jaccard_update_edge_indexes(edges, edge_indexes)
+    return edges
+
+
+def _jaccard_update_edge_indexes(edges: list[WeightedEdge], edge_indexes: list[int]) -> None:
+    adjacency: dict[int, list[int]] = {}
+    for edge_index in edge_indexes:
+        edge = edges[edge_index]
+        adjacency.setdefault(edge.source, []).append(edge.target)
+        adjacency.setdefault(edge.target, []).append(edge.source)
+    for neighbors in adjacency.values():
+        neighbors.sort()
+        _deduplicate_sorted_in_place(neighbors)
+
+    for edge_index in edge_indexes:
+        edge = edges[edge_index]
+        source_neighbors = adjacency.get(edge.source, [])
+        target_neighbors = adjacency.get(edge.target, [])
+        common = _sorted_intersection_size(source_neighbors, target_neighbors)
+        union_size = len(source_neighbors) + len(target_neighbors) - common
+        jaccard = 0.0 if union_size <= 0 else common / union_size
+        edges[edge_index] = WeightedEdge(
+            source=edge.source,
+            target=edge.target,
+            weight=edge.weight * (1.0 + jaccard),
+        )
 
 
 def build_sorted_adjacency(edges: list[WeightedEdge]) -> dict[int, list[int]]:

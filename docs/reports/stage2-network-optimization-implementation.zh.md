@@ -50,17 +50,17 @@ output/intermediates/network_optimization/optimized_network.tsv
 - 在 `RBH / GBR` 过滤前先构造 `protein_index -> genome_index` 映射，避免在边循环里反复读取对象属性。
 - `initial_protein_network.tsv` 采用多遍流式扫描：统计边数、RBH/GBR best-hit 建索引和最终筛选都从文件迭代读取，不再先构造完整 `initial_edges` 大列表。
 - 不再使用会自动创建空集合的默认字典来记录 best hit，减少无效对象分配。
-- connected components 默认使用 Union-Find，不再为 CC 划分构造完整邻接集合；Jaccard 计算直接使用邻居集合，并用 `|A| + |B| - |A∩B|` 计算并集大小，避免为每条边显式构造 union 集合。
+- connected components 默认使用 Union-Find，不再为 CC 划分构造完整邻接集合；Jaccard 按最终无向网络的 connected component 分块计算，每次只为一个 CC 构造排序邻接表。
 - 跨 CC all-to-all 只构造一次 `genome_index` 映射，传给所有任务复用。
 - 大量出现的边、hit、蛋白、MCL edge 等记录对象使用 `slots`，减少每个 Python 对象的额外字典开销。
 - RBH / cutoff / GBR 过滤后的基础边表会转为轻量 `WeightedEdge(source, target, weight)`，不再携带后续优化不使用的 identity、coverage、evalue、bitscore。
 - `RBH / GBR` 在判断保留边时直接维护无向边最大权重表，不再先构造完整 retained 边列表再二次去重，避免在基础网络筛选末尾形成一份额外的大边表。
 - `RBH / GBR` 的 best-hit 索引和无向边去重索引使用 packed integer key，不再使用 `(source, target)` 元组作为字典键；这不改变筛选结果，只减少高频 key 对象的内存占用。
 - `cutoff` 网络方法直接用生成器传给无向去重，不再先构造一份过滤后的临时列表。
-- `deduplicated_edge_count` 只保留计数，不再把无向去重后的完整边表一直保存到阶段结束。
+- `deduplicated_edge_count` 是纯统计指标，不影响网络构建结果；当前已移除该统计，避免为了一个指标额外维护大规模无向边集合。
 - 基础网络筛选后先写出 `base_network.tsv` 检查点，后续步骤再按需读取该文件；因此 Stage 2 不再通过函数返回值长期持有基础网络大列表。
 - `base_edges`、`representative_edges`、`cc_pair_edges` 等大对象在不再需要后立即释放。
-- Jaccard 更新在同一边表中逐条替换，不再额外生成第二份完整 `optimized_edges` 副本。
+- Jaccard 更新在同一边表中逐条替换，并按 CC 分块释放临时邻接结构，不再额外生成第二份完整 `optimized_edges` 副本。
 - 写出 `optimized_network.tsv` 和 MCL 输入网络时使用原地排序，避免 `sorted(...)` 产生完整列表副本。
 - MCL cluster 输出按行写入，不再先构造完整 `rows` 列表。
 - 大对象删除后会调用统一的 `release_memory()`；该函数会先执行 Python GC，并在 Linux/glibc 环境下尝试 `malloc_trim(0)`，促使已释放的堆内存尽快归还给操作系统。
@@ -84,7 +84,7 @@ source_protein_index	target_protein_index	final_weight
 第二部分运行时会打印关键进度信息，包括：
 
 - 读取的 `proteins.tsv` 和初始网络路径。
-- 蛋白记录数、初始有向边数、无向去重后的边数。
+- 蛋白记录数和初始有向边数。
 - 基础网络处理方法：`RBH / cutoff / GBR`。
 - 基础网络边数和 connected component 数量。
 - CC 划分细分耗时：Union-Find connected components、CC edge counts、connected component metrics 写出。
@@ -254,19 +254,22 @@ final_weight = base_weight * (1 + jaccard)
 
 ### Jaccard 候选实现测试
 
-默认流程仍使用当前 `set` 邻接表实现：
+默认流程使用按 connected component 分块的排序邻接表实现：
+
+```text
+jaccard_update_by_connected_component
+```
+
+该实现会先在最终无向网络上划分 CC。由于不同 CC 之间没有边，某条边两端节点的邻居也只可能落在同一个 CC 内，因此分块计算不会改变 Jaccard 值。分块后每次只为一个 CC 构造邻接表，降低全局邻接结构带来的峰值内存。
+
+保留的对照实现包括：
 
 ```text
 jaccard_update
-```
-
-为了评估是否可以在不改变结果的情况下降低内存，新增了一个候选实现：
-
-```text
 jaccard_update_sorted_adjacency
 ```
 
-该候选实现使用排序邻接表和双指针交集计算，避免为每个节点保存 Python `set`。单元测试会比较它与默认实现的输出权重是否一致；当前不把它切换为默认实现，需要先在真实大数据上 benchmark。
+单元测试会比较分块实现与原始全局实现的输出权重是否一致。
 
 本地 benchmark 命令：
 

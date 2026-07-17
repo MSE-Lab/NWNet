@@ -3,6 +3,8 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from nwnet.core.signatures import node_signature
+
 from .graph_io import MclEdge
 from .louvain import density, louvain_communities, modularity
 
@@ -10,7 +12,8 @@ from .louvain import density, louvain_communities, modularity
 @dataclass(frozen=True, slots=True)
 class CcMclDecision:
     cc_id: int
-    nodes: set[int]
+    node_count: int
+    node_signature: str
     edge_count: int
     density: float
     modularity: float
@@ -38,7 +41,8 @@ def decide_cc_action(
     if len(nodes) < min_cc_size:
         return CcMclDecision(
             cc_id=cc_id,
-            nodes=set(nodes),
+            node_count=len(nodes),
+            node_signature=node_signature(nodes),
             edge_count=len(edges),
             density=graph_density,
             modularity=0.0,
@@ -52,7 +56,8 @@ def decide_cc_action(
     if q_value < modularity_threshold:
         return CcMclDecision(
             cc_id=cc_id,
-            nodes=set(nodes),
+            node_count=len(nodes),
+            node_signature=node_signature(nodes),
             edge_count=len(edges),
             density=graph_density,
             modularity=q_value,
@@ -63,7 +68,8 @@ def decide_cc_action(
 
     return CcMclDecision(
         cc_id=cc_id,
-        nodes=set(nodes),
+        node_count=len(nodes),
+        node_signature=node_signature(nodes),
         edge_count=len(edges),
         density=graph_density,
         modularity=q_value,

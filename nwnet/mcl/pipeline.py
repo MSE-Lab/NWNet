@@ -126,7 +126,8 @@ def run_adaptive_pipeline(parameters: MclParameters) -> dict[str, object]:
         if len(component) < parameters.min_cc_size_for_adaptive_mcl:
             decisions_by_cc[cc_id] = CcMclDecision(
                 cc_id=cc_id,
-                nodes=set(component),
+                node_count=len(component),
+                node_signature=node_signature(component),
                 edge_count=edge_count,
                 density=density(len(component), edge_count),
                 modularity=0.0,
@@ -397,7 +398,7 @@ def run_one_adaptive_job(
         path / "params.json",
         {
             "cc_id": decision.cc_id,
-            "protein_count": len(decision.nodes),
+            "protein_count": decision.node_count,
             "edge_count": decision.edge_count,
             "density": decision.density,
             "modularity": decision.modularity,
@@ -423,7 +424,7 @@ def write_adaptive_cc_metrics(path: Path, decisions: list[CcMclDecision]) -> Non
         (
             [
                 decision.cc_id,
-                len(decision.nodes),
+                decision.node_count,
                 decision.edge_count,
                 f"{decision.density:.6g}",
                 f"{decision.modularity:.6g}",
@@ -476,7 +477,7 @@ def build_adaptive_job(
 ) -> AdaptiveMclJob:
     return AdaptiveMclJob(
         cc_id=decision.cc_id,
-        node_signature=node_signature(decision.nodes),
+        node_signature=decision.node_signature,
         edge_signature=edge_signature(cc_edges),
         parameters={
             "mcl_executable": parameters.mcl_executable,
@@ -497,7 +498,7 @@ def build_adaptive_job_from_signature(
 ) -> AdaptiveMclJob:
     return AdaptiveMclJob(
         cc_id=decision.cc_id,
-        node_signature=node_signature(decision.nodes),
+        node_signature=decision.node_signature,
         edge_signature=edge_sig,
         parameters={
             "mcl_executable": parameters.mcl_executable,

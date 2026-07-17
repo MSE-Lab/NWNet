@@ -653,16 +653,16 @@ output/intermediates/network_optimization/cc_databases/
 - `RBH / GBR` 过滤时先建立 `protein_index -> genome_index` 映射，避免在超大边表里重复查对象属性。
 - `initial_protein_network.tsv` 采用多遍流式扫描，统计边数、建立 RBH/GBR best-hit 索引和最终筛选都从文件迭代读取，不再把完整初始边表常驻为 `initial_edges`。
 - best hit 记录不再使用会自动创建空集合的默认字典，减少无效对象分配。
-- connected components 使用 Union-Find，不再为 CC 划分构造完整邻接集合；Jaccard 直接基于邻居集合计算，不再为每条边显式构造 union 集合。
+- connected components 使用 Union-Find，不再为 CC 划分构造完整邻接集合；Jaccard 按最终无向网络的 connected component 分块计算，每次只为一个 CC 构造排序邻接表。
 - 跨 CC all-to-all 任务只构造一次 `genome_index` 映射并复用。
 - 高频记录对象使用 `slots`，减少每个边对象、hit 对象和蛋白对象的额外内存。
 - 第二部分过滤后的基础边表使用轻量 `WeightedEdge(source, target, weight)`，不再携带后续优化不使用的 identity、coverage、evalue、bitscore。
 - `RBH / GBR` 在判断保留边时直接维护无向边最大权重表，不再先构造完整 retained 边列表再二次去重，减少基础网络筛选阶段的峰值内存。
 - `RBH / GBR` 的 best-hit 索引和无向边去重索引使用 packed integer key，不再使用 `(source, target)` 元组作为字典键；这不改变结果，只减少高频 key 对象的内存。
 - `cutoff` 方法直接以生成器进入无向去重，避免额外构造过滤临时列表。
-- 只用于统计的无向去重边表不再长期保存，只保留 `deduplicated_edge_count`。
+- `deduplicated_edge_count` 是纯统计指标，不影响网络构建结果；当前已移除该统计，避免为了一个指标额外维护大规模无向边集合。
 - 基础网络筛选后先写出 `base_network.tsv` 检查点，后续步骤再按需读取该文件；Stage 2 不再通过函数返回值长期持有基础网络大列表。
-- 大边表在后续不再需要时立即释放；Jaccard 在同一边表中逐条替换，避免额外保留完整副本。
+- 大边表在后续不再需要时立即释放；Jaccard 在同一边表中逐条替换，并按 CC 分块释放临时邻接结构，避免额外保留完整副本。
 - 写出优化网络和 MCL 输入网络时使用原地排序，减少 `sorted(...)` 产生的临时完整列表。
 - 大对象删除后会调用统一的内存释放函数：先执行 Python GC，在 Linux/glibc 环境下再尝试 `malloc_trim(0)`，让已释放内存更快归还给操作系统。
 
@@ -683,6 +683,8 @@ jaccard = u 和 v 的共同邻居数量 / u 和 v 的所有邻居数量
 ```
 
 当前不做额外归一化，直接使用修饰后的权重。
+
+Jaccard 按最终无向网络的 connected component 分块计算。不同 CC 之间没有边，因此某条边两端节点的邻居只会落在同一个 CC 内，分块计算不会改变 Jaccard 值，但可以避免一次性构造全网络邻接结构。
 
 最终输出：
 
@@ -709,7 +711,6 @@ output/intermediates/network_optimization/metrics/network_optimization_metrics.j
 ```text
 network_method
 input_edge_count
-deduplicated_edge_count
 base_edge_count
 base_cc_count
 skipped_small_cc_count

@@ -54,6 +54,8 @@ class Stage3Tests(unittest.TestCase):
         )
         self.assertEqual(decision.mcl_action, "skip_small_cc")
         self.assertEqual(decision.inflation, 1.2)
+        self.assertEqual(decision.node_count, 2)
+        self.assertFalse(hasattr(decision, "nodes"))
 
     def test_adaptive_pipeline_outputs_small_cc_clusters_without_external_mcl(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
