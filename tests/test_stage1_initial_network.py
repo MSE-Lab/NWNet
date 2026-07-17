@@ -340,6 +340,28 @@ class Stage1Tests(unittest.TestCase):
             with self.assertRaises(ExistingResultsError):
                 run_full_pipeline(PipelineParameters(input_dir=root / "input", output_dir=output_dir))
 
+    def test_full_pipeline_runs_stage2_and_stage3_in_subprocess(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with (
+                patch("nwnet.pipeline.check_preflight"),
+                patch("nwnet.pipeline.run_initial_network_pipeline", return_value={"initial_edge_count": 0}),
+                patch(
+                    "nwnet.pipeline.run_stage_subprocess",
+                    side_effect=[
+                        {"optimized_edge_count": 1},
+                        {"cluster_count": 1},
+                    ],
+                ) as mocked_stage_subprocess,
+                patch("nwnet.pipeline.run_orthogroup_pipeline", return_value={"orthogroup_count": 1}),
+            ):
+                summary = run_full_pipeline(PipelineParameters(input_dir=root / "input", output_dir=root / "output"))
+
+            stage_keys = [call.args[1] for call in mocked_stage_subprocess.call_args_list]
+            self.assertEqual(stage_keys, ["network_optimization", "mcl"])
+            self.assertEqual(summary["network_optimization"]["optimized_edge_count"], 1)
+            self.assertEqual(summary["mcl"]["cluster_count"], 1)
+
 
 def _write_fasta(path: Path, text: str) -> Path:
     path.write_text(text, encoding="utf-8")

@@ -192,6 +192,7 @@ output/
       initial_protein_network.tsv
 
     network_optimization/
+      base_network.tsv
       optimized_network.tsv
       representatives.tsv
       representatives.faa
@@ -200,6 +201,7 @@ output/
       cc_pair_alignments/
       cc_fastas/
       cc_databases/
+      _stage_runner/
       metrics/
         connected_components.tsv
         meta_components.tsv
@@ -213,7 +215,9 @@ output/
       adaptive/
         clusters.tsv
         mcl_params.json
+      adaptive_cc_edges/
       adaptive_jobs/
+      _stage_runner/
       metrics/
         adaptive_cc_metrics.tsv
         mcl_metrics.json
@@ -269,7 +273,8 @@ nwnet/parameters.py
 3. 检查最终结果目录是否已经存在。
 4. 检查本次运行需要的外部工具。
 5. 顺序执行四个阶段。
-6. 输出每个阶段耗时和总耗时。
+6. Stage 2 网络优化和 Stage 3 MCL 默认由内部子进程执行；子进程结束后，操作系统会回收该阶段 Python 堆内存，父进程只读取很小的 summary JSON。
+7. 输出每个阶段耗时和总耗时。
 
 预检查内容：
 
@@ -653,8 +658,10 @@ output/intermediates/network_optimization/cc_databases/
 - 高频记录对象使用 `slots`，减少每个边对象、hit 对象和蛋白对象的额外内存。
 - 第二部分过滤后的基础边表使用轻量 `WeightedEdge(source, target, weight)`，不再携带后续优化不使用的 identity、coverage、evalue、bitscore。
 - `RBH / GBR` 在判断保留边时直接维护无向边最大权重表，不再先构造完整 retained 边列表再二次去重，减少基础网络筛选阶段的峰值内存。
+- `RBH / GBR` 的 best-hit 索引和无向边去重索引使用 packed integer key，不再使用 `(source, target)` 元组作为字典键；这不改变结果，只减少高频 key 对象的内存。
 - `cutoff` 方法直接以生成器进入无向去重，避免额外构造过滤临时列表。
 - 只用于统计的无向去重边表不再长期保存，只保留 `deduplicated_edge_count`。
+- 基础网络筛选后先写出 `base_network.tsv` 检查点，后续步骤再按需读取该文件；Stage 2 不再通过函数返回值长期持有基础网络大列表。
 - 大边表在后续不再需要时立即释放；Jaccard 在同一边表中逐条替换，避免额外保留完整副本。
 - 写出优化网络和 MCL 输入网络时使用原地排序，减少 `sorted(...)` 产生的临时完整列表。
 - 大对象删除后会调用统一的内存释放函数：先执行 Python GC，在 Linux/glibc 环境下再尝试 `malloc_trim(0)`，让已释放内存更快归还给操作系统。
@@ -761,7 +768,7 @@ output/intermediates/mcl/global/input_network.tsv
 
 随后程序直接把该 abc 文件传给外部 `mcl --abc`。
 
-Adaptive MCL 需要在 Python 中分析 CC 结构，因此会读入优化网络；在写出 clusters 和 metrics 后，程序会显式释放 CC、边表、决策和 cluster 等大对象，并在阶段结束时再次尝试回收内存。
+Adaptive MCL 需要在 Python 中分析 CC 结构，但不会一次性读入完整优化网络边表。程序会流式扫描 `optimized_network.tsv`：第一遍用 Union-Find 划分 CC，第二遍只把大 CC 的内部边写入独立 `.abc` 分片；Louvain 决策只读取当前 CC 分片，外部 MCL 也直接使用该 `.abc` 文件。
 
 MCL 线程数：
 
@@ -787,7 +794,7 @@ output/intermediates/mcl/global/mcl_params.json
 --mcl-mode adaptive
 ```
 
-Adaptive MCL 先在 `optimized_network.tsv` 上划分 connected components。
+Adaptive MCL 先在 `optimized_network.tsv` 上流式划分 connected components。
 
 小 CC 直接作为一个 cluster 输出：
 
@@ -850,7 +857,9 @@ I_base = I_max - (I_max - I_min) * sqrt(density)
 ```text
 output/intermediates/mcl/adaptive/clusters.tsv
 output/intermediates/mcl/adaptive/mcl_params.json
+output/intermediates/mcl/adaptive_cc_edges/
 output/intermediates/mcl/adaptive_jobs/
+output/intermediates/mcl/_stage_runner/
 output/intermediates/mcl/metrics/adaptive_cc_metrics.tsv
 output/intermediates/mcl/metrics/mcl_metrics.json
 ```
@@ -1249,6 +1258,7 @@ nwnet/
   cli.py                 命令行入口
   parameters.py          全流程参数定义与 CLI 注册
   pipeline.py            总流程调度
+  stage_runner.py        Stage 2 / Stage 3 内部子进程入口
   preflight.py           工具预检查
 
   core/
@@ -1311,6 +1321,6 @@ python -m unittest discover -s tests -v
 当前测试结果：
 
 ```text
-Ran 41 tests
+Ran 48 tests
 OK
 ```

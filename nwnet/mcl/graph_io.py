@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -20,7 +21,10 @@ class NetworkStats:
 
 
 def read_optimized_network(path: Path) -> list[MclEdge]:
-    edges: list[MclEdge] = []
+    return list(iter_optimized_network(path))
+
+
+def iter_optimized_network(path: Path) -> Iterator[MclEdge]:
     with path.open("r", encoding="utf-8") as handle:
         header = handle.readline().rstrip("\n").split("\t")
         weight_field = "final_weight" if "final_weight" in header else "weight"
@@ -33,13 +37,21 @@ def read_optimized_network(path: Path) -> list[MclEdge]:
             if not raw_line.strip():
                 continue
             fields = raw_line.rstrip("\n").split("\t")
-            edges.append(
-                MclEdge(
-                    source=int(fields[index["source_protein_index"]]),
-                    target=int(fields[index["target_protein_index"]]),
-                    weight=float(fields[index[weight_field]]),
-                )
+            yield MclEdge(
+                source=int(fields[index["source_protein_index"]]),
+                target=int(fields[index["target_protein_index"]]),
+                weight=float(fields[index[weight_field]]),
             )
+
+
+def read_mcl_abc(path: Path) -> list[MclEdge]:
+    edges: list[MclEdge] = []
+    with path.open("r", encoding="utf-8") as handle:
+        for raw_line in handle:
+            if not raw_line.strip():
+                continue
+            source, target, weight = raw_line.rstrip("\n").split("\t")
+            edges.append(MclEdge(int(source), int(target), float(weight)))
     return edges
 
 

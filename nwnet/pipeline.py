@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import dataclasses
+import subprocess
 import shutil
+import sys
 from pathlib import Path
 from time import perf_counter
 
@@ -10,7 +13,10 @@ from nwnet.network_optimization.pipeline import run_pipeline as run_network_opti
 from nwnet.orthogroups.pipeline import run_pipeline as run_orthogroup_pipeline
 from nwnet.core.memory import release_memory
 from nwnet.core.progress import configure_log_file, log, stage
+from nwnet.core.io_utils import read_json, write_json
 from nwnet.parameters import (
+    MclParameters,
+    NetworkOptimizationParameters,
     PipelineParameters,
     initial_parameters,
     intermediates_dir,
@@ -46,11 +52,21 @@ def run_pipeline(parameters: PipelineParameters) -> dict[str, object]:
     )
     optimization_summary, timings["Stage 2 network optimization"] = timed_step(
         "Stage 2 network optimization",
-        lambda: run_network_optimization_pipeline(network_optimization_parameters(parameters)),
+        lambda: run_stage_subprocess(
+            "Stage 2 network optimization",
+            "network_optimization",
+            network_optimization_parameters(parameters),
+            parameters.output_dir / "nwnet.log",
+        ),
     )
     mcl_summary, timings["Stage 3 MCL"] = timed_step(
         "Stage 3 MCL",
-        lambda: run_mcl_pipeline(mcl_parameters(parameters)),
+        lambda: run_stage_subprocess(
+            "Stage 3 MCL",
+            "mcl",
+            mcl_parameters(parameters),
+            parameters.output_dir / "nwnet.log",
+        ),
     )
     orthogroup_summary, timings["Stage 4 orthogroup output"] = timed_step(
         "Stage 4 orthogroup output",
@@ -116,6 +132,43 @@ def timed_step(name: str, func):
     elapsed = perf_counter() - started
     log(f"{name} finished in {format_elapsed(elapsed)}")
     return result, elapsed
+
+
+def run_stage_subprocess(
+    stage_name: str,
+    stage_key: str,
+    stage_parameters: NetworkOptimizationParameters | MclParameters,
+    log_file: Path,
+) -> dict[str, object]:
+    run_dir = stage_parameters.output_dir / "_stage_runner"
+    request_path = run_dir / f"{stage_key}_request.json"
+    summary_path = run_dir / f"{stage_key}_summary.json"
+    write_json(
+        request_path,
+        {
+            "stage_name": stage_name,
+            "stage_key": stage_key,
+            "parameters": serialize_stage_parameters(stage_parameters),
+            "log_file": str(log_file),
+            "summary_path": str(summary_path),
+        },
+    )
+    command = [sys.executable, "-m", "nwnet.stage_runner", str(request_path)]
+    log(f"Launching subprocess for {stage_name}")
+    completed = subprocess.run(command, text=True, check=False)
+    if completed.returncode != 0:
+        raise RuntimeError(f"{stage_name} subprocess failed with exit code {completed.returncode}")
+    summary = read_json(summary_path)
+    log(f"{stage_name} subprocess completed")
+    return summary
+
+
+def serialize_stage_parameters(parameters: NetworkOptimizationParameters | MclParameters) -> dict[str, object]:
+    serialized: dict[str, object] = {}
+    for field in dataclasses.fields(parameters):
+        value = getattr(parameters, field.name)
+        serialized[field.name] = str(value) if isinstance(value, Path) else value
+    return serialized
 
 
 def format_elapsed(seconds: float) -> str:

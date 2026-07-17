@@ -245,7 +245,7 @@ python -m unittest discover -s tests -v
 结果：
 
 ```text
-Ran 41 tests
+Ran 48 tests
 OK
 ```
 

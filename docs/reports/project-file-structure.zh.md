@@ -29,6 +29,7 @@ nwnet/
   cli.py
   parameters.py
   pipeline.py
+  stage_runner.py
 
   core/
   alignment/
@@ -43,6 +44,7 @@ nwnet/
 - `cli.py`：命令行入口。
 - `parameters.py`：全流程统一参数定义和 CLI 参数注册。
 - `pipeline.py`：全流程调度，负责按顺序调用四个阶段。
+- `stage_runner.py`：内部子进程入口，用于隔离 Stage 2 网络优化和 Stage 3 MCL 的峰值内存。
 - `core/`：多阶段共享工具。
 - `alignment/`：可复用比对模块。
 - `initial_network/`：第一部分。
@@ -207,6 +209,7 @@ nwnet/network_optimization/
 
 ```text
 output/intermediates/network_optimization/
+  base_network.tsv
   optimized_network.tsv
   representatives.faa
   representatives.tsv
@@ -223,6 +226,7 @@ output/intermediates/network_optimization/
     diamond/
       cc_45.dmnd
       cc_45.dmnd.status.json
+  _stage_runner/
   metrics/
     connected_components.tsv
     meta_components.tsv
@@ -272,12 +276,14 @@ output/intermediates/mcl/
   adaptive/
     clusters.tsv
     mcl_params.json
+  adaptive_cc_edges/
+    cc_00012.abc
   adaptive_jobs/
     cc_00012/
-      input_network.tsv
       params.json
       clusters.tsv
       status.json
+  _stage_runner/
   metrics/
     adaptive_cc_metrics.tsv
     mcl_metrics.json

@@ -16,6 +16,9 @@ output/intermediates/mappings/proteins.tsv
 output/intermediates/mappings/protein_sequences.faa
         |
         v
+output/intermediates/network_optimization/base_network.tsv
+        |
+        v
 output/intermediates/network_optimization/optimized_network.tsv
 ```
 
@@ -52,8 +55,10 @@ output/intermediates/network_optimization/optimized_network.tsv
 - 大量出现的边、hit、蛋白、MCL edge 等记录对象使用 `slots`，减少每个 Python 对象的额外字典开销。
 - RBH / cutoff / GBR 过滤后的基础边表会转为轻量 `WeightedEdge(source, target, weight)`，不再携带后续优化不使用的 identity、coverage、evalue、bitscore。
 - `RBH / GBR` 在判断保留边时直接维护无向边最大权重表，不再先构造完整 retained 边列表再二次去重，避免在基础网络筛选末尾形成一份额外的大边表。
+- `RBH / GBR` 的 best-hit 索引和无向边去重索引使用 packed integer key，不再使用 `(source, target)` 元组作为字典键；这不改变筛选结果，只减少高频 key 对象的内存占用。
 - `cutoff` 网络方法直接用生成器传给无向去重，不再先构造一份过滤后的临时列表。
 - `deduplicated_edge_count` 只保留计数，不再把无向去重后的完整边表一直保存到阶段结束。
+- 基础网络筛选后先写出 `base_network.tsv` 检查点，后续步骤再按需读取该文件；因此 Stage 2 不再通过函数返回值长期持有基础网络大列表。
 - `base_edges`、`representative_edges`、`cc_pair_edges` 等大对象在不再需要后立即释放。
 - Jaccard 更新在同一边表中逐条替换，不再额外生成第二份完整 `optimized_edges` 副本。
 - 写出 `optimized_network.tsv` 和 MCL 输入网络时使用原地排序，避免 `sorted(...)` 产生完整列表副本。
@@ -367,6 +372,7 @@ python benchmarks/benchmark_connected_components.py --network output/intermediat
 
 ```text
 output/intermediates/network_optimization/
+  base_network.tsv
   optimized_network.tsv
   representatives.faa
   representatives.tsv
@@ -381,6 +387,9 @@ output/intermediates/network_optimization/
   cc_databases/
     diamond/
       cc_45.dmnd
+  _stage_runner/
+    network_optimization_request.json
+    network_optimization_summary.json
   metrics/
     connected_components.tsv
     meta_components.tsv
@@ -452,7 +461,7 @@ python -m unittest discover -s tests -v
 结果：
 
 ```text
-Ran 41 tests
+Ran 48 tests
 OK
 ```
 

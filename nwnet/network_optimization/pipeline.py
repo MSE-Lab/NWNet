@@ -16,8 +16,20 @@ from .base_filters import (
     apply_base_filter_from_file,
     deduplicate_detailed_undirected_edges,
     deduplicate_undirected_edges,
+    write_base_filter_from_file,
 )
-from .graph_io import EdgeRecord, ProteinInfo, WeightedEdge, iter_initial_network, normalize_edge, read_initial_network, read_proteins, write_edge_details, write_optimized_network
+from .graph_io import (
+    EdgeRecord,
+    ProteinInfo,
+    WeightedEdge,
+    iter_initial_network,
+    pack_undirected_pair,
+    read_initial_network,
+    read_proteins,
+    read_weighted_network,
+    write_edge_details,
+    write_optimized_network,
+)
 from .graph_utils import connected_components, jaccard_update
 from .jobs import CcPairJob, is_job_complete, write_done_status, write_failed_status
 from .meta_graph import MetaComponentInfo, bridge_edges_between_components, cc_lookup, direct_cc_pair_jobs, meta_components
@@ -43,20 +55,22 @@ def run_pipeline(parameters: NetworkOptimizationParameters) -> dict[str, object]
     log(f"Initial edges: {input_edge_count}")
     log(f"Deduplicated undirected edges: {deduplicated_edge_count}")
     log(f"Base network method: {parameters.network_method}")
-    base_edges = apply_base_filter_from_file(
-        parameters.input_network,
-        proteins,
-        parameters.network_method,
-        parameters.min_weight,
-    )
-    base_edge_count = len(base_edges)
-    log(f"Base network edges: {base_edge_count}")
-    release_memory()
-
     output_dir = parameters.output_dir
     metrics_dir = output_dir / "metrics"
     ensure_dir(metrics_dir)
     ensure_dir(output_dir / "cc_pair_alignments")
+    base_network_path = output_dir / "base_network.tsv"
+    base_edge_count = write_base_filter_from_file(
+        parameters.input_network,
+        base_network_path,
+        proteins,
+        parameters.network_method,
+        parameters.min_weight,
+    )
+    log(f"Base network edges: {base_edge_count}")
+    log(f"Wrote base network: {base_network_path}")
+    release_memory()
+    base_edges = read_weighted_network(base_network_path)
 
     started = perf_counter()
     component_sets = connected_components(base_edges)
@@ -173,11 +187,11 @@ def run_pipeline(parameters: NetworkOptimizationParameters) -> dict[str, object]
 
 def initial_network_counts(path: Path) -> tuple[int, int]:
     edge_count = 0
-    seen: set[tuple[int, int]] = set()
+    seen: set[int] = set()
     for edge in iter_initial_network(path):
         edge_count += 1
         if edge.source != edge.target:
-            seen.add(normalize_edge(edge.source, edge.target))
+            seen.add(pack_undirected_pair(edge.source, edge.target))
     return edge_count, len(seen)
 
 

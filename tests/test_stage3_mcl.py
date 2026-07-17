@@ -112,7 +112,7 @@ class Stage3Tests(unittest.TestCase):
             )
 
             with fake_igraph():
-                with patch("nwnet.mcl.pipeline.run_mcl", return_value=[[0, 1]]) as mocked_run_mcl:
+                with patch("nwnet.mcl.pipeline.run_mcl_from_abc", return_value=[[0, 1]]) as mocked_run_mcl:
                     summary = run_pipeline(
                         MclParameters(
                             input_network=network,
@@ -192,6 +192,31 @@ class Stage3Tests(unittest.TestCase):
             self.assertEqual(summary["cluster_count"], 1)
             self.assertEqual(mocked_run.call_args.kwargs["threads"], 8)
             self.assertEqual(mocked_run.call_args.args[0], output_dir / "global" / "input_network.tsv")
+
+    def test_adaptive_pipeline_streams_components_without_loading_all_edges(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            network = root / "optimized_network.tsv"
+            output_dir = root / "mcl"
+            network.write_text(
+                "source_protein_index\ttarget_protein_index\tfinal_weight\n"
+                "0\t1\t0.5\n"
+                "2\t3\t0.4\n",
+                encoding="utf-8",
+            )
+
+            with patch("nwnet.mcl.pipeline.read_optimized_network", side_effect=AssertionError("loaded edge list")):
+                with patch("nwnet.mcl.pipeline.component_edge_lists", side_effect=AssertionError("materialized all component edge lists")):
+                    summary = run_pipeline(
+                        MclParameters(
+                            input_network=network,
+                            output_dir=output_dir,
+                            mcl_mode="adaptive",
+                            min_cc_size_for_adaptive_mcl=10,
+                        )
+                    )
+
+            self.assertEqual(summary["cluster_count"], 2)
 
 
 if __name__ == "__main__":

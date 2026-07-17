@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
 from pathlib import Path
+from typing import TextIO
 
 from nwnet.core.io_utils import ensure_dir, write_json, write_tsv
 from nwnet.core.memory import release_memory
@@ -11,10 +14,26 @@ from nwnet.core.signatures import node_signature, stable_digest
 from nwnet.parameters import MclParameters
 
 from .adaptive import CcMclDecision, decide_cc_action
-from .graph_io import MclEdge, nodes_from_edges, read_clusters, read_optimized_network, stream_optimized_network_to_abc, write_clusters
+from .graph_io import (
+    MclEdge,
+    read_clusters,
+    read_mcl_abc,
+    read_optimized_network,
+    stream_optimized_network_to_abc,
+    iter_optimized_network,
+    write_clusters,
+)
 from .jobs import AdaptiveMclJob, is_job_complete, write_done_status, write_failed_status
 from .louvain import component_edge_lists, connected_components, density, require_igraph
-from .mcl_runner import run_mcl, run_mcl_from_abc
+from .mcl_runner import run_mcl_from_abc
+
+
+@dataclass(slots=True)
+class AdaptiveGraphScan:
+    components: list[set[int]]
+    node_to_cc: dict[int, int]
+    node_count: int
+    edge_count: int
 
 
 def run_pipeline(parameters: MclParameters) -> dict[str, object]:
@@ -23,13 +42,8 @@ def run_pipeline(parameters: MclParameters) -> dict[str, object]:
     if parameters.mcl_mode == "global":
         return run_global_pipeline(parameters)
     if parameters.mcl_mode == "adaptive":
-        log(f"Reading optimized network: {parameters.input_network}")
-        edges = read_optimized_network(parameters.input_network)
-        log(f"MCL input edges: {len(edges)}")
-        summary = run_adaptive_pipeline(parameters, edges)
-        del edges
-        release_memory()
-        return summary
+        log(f"Streaming optimized network for adaptive MCL: {parameters.input_network}")
+        return run_adaptive_pipeline(parameters)
     raise ValueError(f"Unsupported mcl_mode: {parameters.mcl_mode}")
 
 
@@ -76,34 +90,45 @@ def run_global_pipeline(parameters: MclParameters) -> dict[str, object]:
     return summary
 
 
-def run_adaptive_pipeline(parameters: MclParameters, edges: list[MclEdge]) -> dict[str, object]:
+def run_adaptive_pipeline(parameters: MclParameters) -> dict[str, object]:
     output_dir = parameters.output_dir / "adaptive"
     metrics_dir = parameters.output_dir / "metrics"
     jobs_dir = parameters.output_dir / "adaptive_jobs"
+    edge_dir = parameters.output_dir / "adaptive_cc_edges"
     ensure_dir(output_dir)
     ensure_dir(metrics_dir)
     ensure_dir(jobs_dir)
+    ensure_dir(edge_dir)
 
-    components = connected_components(edges)
+    scan = scan_adaptive_components(parameters.input_network)
+    components = scan.components
     log(f"Adaptive MCL connected components: {len(components)}")
+    log(f"MCL input edges: {scan.edge_count}")
     log(f"Small CC threshold: {parameters.min_cc_size_for_adaptive_mcl}")
     large_cc_count = sum(1 for component in components if len(component) >= parameters.min_cc_size_for_adaptive_mcl)
     if large_cc_count:
         log(f"Large CCs requiring Louvain analysis: {large_cc_count}")
         require_igraph()
-    cc_edges_by_id = component_edge_lists(edges, components)
+    large_cc_ids = {cc_id for cc_id, component in enumerate(components) if len(component) >= parameters.min_cc_size_for_adaptive_mcl}
+    cc_edge_counts = write_large_component_edge_files(
+        parameters.input_network,
+        scan.node_to_cc,
+        large_cc_ids,
+        edge_dir,
+        len(components),
+    )
     decisions_by_cc: dict[int, CcMclDecision] = {}
     clusters: list[list[int]] = []
-    runnable: list[tuple[CcMclDecision, list[MclEdge], AdaptiveMclJob]] = []
-    large_jobs: list[tuple[int, set[int], list[MclEdge]]] = []
+    runnable: list[tuple[CcMclDecision, Path, AdaptiveMclJob]] = []
+    large_jobs: list[tuple[int, set[int], Path, int]] = []
     for cc_id, component in enumerate(components):
-        cc_edges = cc_edges_by_id[cc_id]
+        edge_count = cc_edge_counts[cc_id]
         if len(component) < parameters.min_cc_size_for_adaptive_mcl:
             decisions_by_cc[cc_id] = CcMclDecision(
                 cc_id=cc_id,
                 nodes=set(component),
-                edge_count=len(cc_edges),
-                density=density(len(component), len(cc_edges)),
+                edge_count=edge_count,
+                density=density(len(component), edge_count),
                 modularity=0.0,
                 community_count=1,
                 inflation=parameters.inflation,
@@ -111,24 +136,24 @@ def run_adaptive_pipeline(parameters: MclParameters, edges: list[MclEdge]) -> di
             )
             clusters.append(sorted(component))
         else:
-            large_jobs.append((cc_id, component, cc_edges))
+            large_jobs.append((cc_id, component, cc_edge_path(edge_dir, cc_id), edge_count))
 
     if large_jobs:
         max_workers = min(max(1, parameters.cpus), len(large_jobs))
         log(f"Running Louvain decisions: pending={len(large_jobs)}, parallel_jobs={max_workers}")
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
             futures = [
-                executor.submit(decide_large_cc_action, parameters, cc_id, component, cc_edges)
-                for cc_id, component, cc_edges in large_jobs
+                executor.submit(decide_large_cc_action_from_file, parameters, cc_id, component, edge_path)
+                for cc_id, component, edge_path, _edge_count in large_jobs
             ]
             completed = 0
             total = len(futures)
             for future in as_completed(futures):
-                decision = future.result()
+                decision, edge_sig = future.result()
                 decisions_by_cc[decision.cc_id] = decision
                 if decision.mcl_action != "skip_small_cc":
-                    cc_edges = cc_edges_by_id[decision.cc_id]
-                    runnable.append((decision, cc_edges, build_adaptive_job(parameters, decision, cc_edges)))
+                    edge_path = cc_edge_path(edge_dir, decision.cc_id)
+                    runnable.append((decision, edge_path, build_adaptive_job_from_signature(parameters, decision, edge_sig)))
                 completed += 1
                 progress_bar("Adaptive large CC analysis", completed, total)
 
@@ -139,8 +164,8 @@ def run_adaptive_pipeline(parameters: MclParameters, edges: list[MclEdge]) -> di
     if runnable:
         log(f"Adaptive MCL jobs requiring external MCL: {len(runnable)}")
         pending = [
-            (decision, cc_edges, job)
-            for decision, cc_edges, job in runnable
+            (decision, edge_path, job)
+            for decision, edge_path, job in runnable
             if parameters.force or not is_job_complete(job_dir(jobs_dir, decision.cc_id), job=job)
         ]
         log(f"Adaptive MCL pending jobs: {len(pending)}/{len(runnable)}")
@@ -158,12 +183,12 @@ def run_adaptive_pipeline(parameters: MclParameters, edges: list[MclEdge]) -> di
                         run_one_adaptive_job,
                         parameters,
                         decision,
-                        cc_edges,
+                        edge_path,
                         jobs_dir,
                         layout.threads_per_job,
                         job,
                     )
-                    for decision, cc_edges, job in pending
+                    for decision, edge_path, job in pending
                 ]
                 completed = 0
                 total = len(futures)
@@ -174,7 +199,7 @@ def run_adaptive_pipeline(parameters: MclParameters, edges: list[MclEdge]) -> di
         else:
             log("No pending adaptive MCL jobs; completed jobs are reused")
 
-        for decision, _cc_edges, job in runnable:
+        for decision, _edge_path, job in runnable:
             path = job_dir(jobs_dir, decision.cc_id)
             if is_job_complete(path, job=job):
                 clusters.extend(read_clusters(path / "clusters.tsv"))
@@ -196,8 +221,8 @@ def run_adaptive_pipeline(parameters: MclParameters, edges: list[MclEdge]) -> di
         },
     )
     write_adaptive_cc_metrics(metrics_dir / "adaptive_cc_metrics.tsv", decisions)
-    input_node_count = len(nodes_from_edges(edges))
-    input_edge_count = len(edges)
+    input_node_count = scan.node_count
+    input_edge_count = scan.edge_count
     cc_count = len(components)
     skip_small_cc_count = sum(1 for decision in decisions if decision.mcl_action == "skip_small_cc")
     default_inflation_cc_count = sum(1 for decision in decisions if decision.mcl_action == "default_inflation")
@@ -221,9 +246,109 @@ def run_adaptive_pipeline(parameters: MclParameters, edges: list[MclEdge]) -> di
         "adaptive_inflation_cc_count": adaptive_inflation_cc_count,
         "cluster_count": cluster_count,
     }
-    del components, cc_edges_by_id, decisions_by_cc, clusters, runnable, large_jobs, decisions
+    del scan, components, decisions_by_cc, clusters, runnable, large_jobs, decisions
     release_memory()
     return summary
+
+
+def scan_adaptive_components(path: Path) -> AdaptiveGraphScan:
+    parent: dict[int, int] = {}
+    size: dict[int, int] = {}
+    edge_count = 0
+    for edge in iter_optimized_network(path):
+        edge_count += 1
+        _add_union_find_node(edge.source, parent, size)
+        _add_union_find_node(edge.target, parent, size)
+        _union(edge.source, edge.target, parent, size)
+
+    components_by_root: dict[int, set[int]] = {}
+    for node in parent:
+        root = _find(node, parent)
+        components_by_root.setdefault(root, set()).add(node)
+    components = list(components_by_root.values())
+    components.sort(key=lambda item: (-len(item), min(item)))
+
+    node_to_cc: dict[int, int] = {}
+    for cc_id, component in enumerate(components):
+        for node in component:
+            node_to_cc[node] = cc_id
+
+    return AdaptiveGraphScan(
+        components=components,
+        node_to_cc=node_to_cc,
+        node_count=len(parent),
+        edge_count=edge_count,
+    )
+
+
+def write_large_component_edge_files(
+    input_network: Path,
+    node_to_cc: dict[int, int],
+    large_cc_ids: set[int],
+    edge_dir: Path,
+    component_count: int,
+) -> list[int]:
+    edge_counts = [0] * component_count
+    if not large_cc_ids:
+        for edge in iter_optimized_network(input_network):
+            source_cc = node_to_cc.get(edge.source)
+            if source_cc is not None and source_cc == node_to_cc.get(edge.target):
+                edge_counts[source_cc] += 1
+        return edge_counts
+
+    for cc_id in large_cc_ids:
+        path = cc_edge_path(edge_dir, cc_id)
+        if path.exists():
+            path.unlink()
+
+    writer = EdgeShardWriter(edge_dir)
+    try:
+        for edge in iter_optimized_network(input_network):
+            source_cc = node_to_cc.get(edge.source)
+            if source_cc is None or source_cc != node_to_cc.get(edge.target):
+                continue
+            edge_counts[source_cc] += 1
+            if source_cc in large_cc_ids:
+                writer.write(source_cc, edge)
+    finally:
+        writer.close()
+    return edge_counts
+
+
+class EdgeShardWriter:
+    def __init__(self, edge_dir: Path, max_open: int = 128) -> None:
+        self.edge_dir = edge_dir
+        self.max_open = max_open
+        self.handles: OrderedDict[int, TextIO] = OrderedDict()
+        self.initialized: set[int] = set()
+
+    def write(self, cc_id: int, edge: MclEdge) -> None:
+        handle = self._handle(cc_id)
+        handle.write(f"{edge.source}\t{edge.target}\t{edge.weight:.6g}\n")
+
+    def close(self) -> None:
+        for handle in self.handles.values():
+            handle.close()
+        self.handles.clear()
+
+    def _handle(self, cc_id: int) -> TextIO:
+        handle = self.handles.get(cc_id)
+        if handle is not None:
+            self.handles.move_to_end(cc_id)
+            return handle
+        if len(self.handles) >= self.max_open:
+            _cc_id, old_handle = self.handles.popitem(last=False)
+            old_handle.close()
+        mode = "a" if cc_id in self.initialized else "w"
+        self.initialized.add(cc_id)
+        path = cc_edge_path(self.edge_dir, cc_id)
+        handle = path.open(mode, encoding="utf-8", newline="")
+        self.handles[cc_id] = handle
+        return handle
+
+
+def cc_edge_path(edge_dir: Path, cc_id: int) -> Path:
+    return edge_dir / f"cc_{cc_id:05d}.abc"
 
 
 def decide_large_cc_action(
@@ -244,10 +369,24 @@ def decide_large_cc_action(
     )
 
 
+def decide_large_cc_action_from_file(
+    parameters: MclParameters,
+    cc_id: int,
+    component: set[int],
+    edge_path: Path,
+) -> tuple[CcMclDecision, str]:
+    edges = read_mcl_abc(edge_path)
+    try:
+        decision = decide_large_cc_action(parameters, cc_id, component, edges)
+        return decision, edge_signature(edges)
+    finally:
+        del edges
+
+
 def run_one_adaptive_job(
     parameters: MclParameters,
     decision: CcMclDecision,
-    edges: list[MclEdge],
+    edge_path: Path,
     jobs_dir: Path,
     threads: int,
     job: AdaptiveMclJob,
@@ -269,7 +408,7 @@ def run_one_adaptive_job(
             },
         )
     try:
-        clusters = run_mcl(edges, path, parameters.mcl_executable, decision.inflation, threads=threads)
+        clusters = run_mcl_from_abc(edge_path, path, parameters.mcl_executable, decision.inflation, threads=threads)
         write_clusters(path / "clusters.tsv", clusters)
         write_done_status(path, job, len(clusters))
     except Exception as exc:
@@ -349,6 +488,55 @@ def build_adaptive_job(
             "inflation_max": parameters.inflation_max,
         },
     )
+
+
+def build_adaptive_job_from_signature(
+    parameters: MclParameters,
+    decision: CcMclDecision,
+    edge_sig: str,
+) -> AdaptiveMclJob:
+    return AdaptiveMclJob(
+        cc_id=decision.cc_id,
+        node_signature=node_signature(decision.nodes),
+        edge_signature=edge_sig,
+        parameters={
+            "mcl_executable": parameters.mcl_executable,
+            "inflation": decision.inflation,
+            "mcl_action": decision.mcl_action,
+            "min_cc_size_for_adaptive_mcl": parameters.min_cc_size_for_adaptive_mcl,
+            "modularity_threshold": parameters.modularity_threshold,
+            "inflation_min": parameters.inflation_min,
+            "inflation_max": parameters.inflation_max,
+        },
+    )
+
+
+def _add_union_find_node(node: int, parent: dict[int, int], size: dict[int, int]) -> None:
+    if node not in parent:
+        parent[node] = node
+        size[node] = 1
+
+
+def _find(node: int, parent: dict[int, int]) -> int:
+    root = node
+    while parent[root] != root:
+        root = parent[root]
+    while parent[node] != node:
+        next_node = parent[node]
+        parent[node] = root
+        node = next_node
+    return root
+
+
+def _union(left: int, right: int, parent: dict[int, int], size: dict[int, int]) -> None:
+    left_root = _find(left, parent)
+    right_root = _find(right, parent)
+    if left_root == right_root:
+        return
+    if size[left_root] < size[right_root]:
+        left_root, right_root = right_root, left_root
+    parent[right_root] = left_root
+    size[left_root] += size[right_root]
 
 
 def edge_signature(edges: list[MclEdge]) -> str:

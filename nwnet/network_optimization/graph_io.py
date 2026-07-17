@@ -1,7 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
-from collections.abc import Iterator
 from pathlib import Path
 
 from nwnet.core.io_utils import write_tsv
@@ -38,6 +38,15 @@ def normalize_edge(source: int, target: int) -> tuple[int, int]:
     return (source, target) if source <= target else (target, source)
 
 
+def pack_directed_pair(source: int, target: int) -> int:
+    return (source << 32) | target
+
+
+def pack_undirected_pair(source: int, target: int) -> int:
+    source, target = normalize_edge(source, target)
+    return pack_directed_pair(source, target)
+
+
 def read_proteins(path: Path) -> dict[int, ProteinInfo]:
     proteins: dict[int, ProteinInfo] = {}
     with path.open("r", encoding="utf-8") as handle:
@@ -66,6 +75,10 @@ def read_initial_network(path: Path) -> list[EdgeRecord]:
     return list(iter_initial_network(path))
 
 
+def read_weighted_network(path: Path) -> list[WeightedEdge]:
+    return list(iter_weighted_network(path))
+
+
 def iter_initial_network(path: Path) -> Iterator[EdgeRecord]:
     with path.open("r", encoding="utf-8") as handle:
         header = handle.readline().rstrip("\n").split("\t")
@@ -87,6 +100,46 @@ def iter_initial_network(path: Path) -> Iterator[EdgeRecord]:
                 evalue=_optional_float(fields, index, "evalue", default=1.0),
                 bitscore=_optional_float(fields, index, "bitscore"),
             )
+
+
+def iter_weighted_network(path: Path) -> Iterator[WeightedEdge]:
+    with path.open("r", encoding="utf-8") as handle:
+        header = handle.readline().rstrip("\n").split("\t")
+        weight_field = "final_weight" if "final_weight" in header else "weight"
+        required = ["source_protein_index", "target_protein_index", weight_field]
+        missing = [field for field in required if field not in header]
+        if missing:
+            raise ValueError(f"Missing fields in {path}: {', '.join(missing)}")
+        index = {field: header.index(field) for field in header}
+        for raw_line in handle:
+            if not raw_line.strip():
+                continue
+            fields = raw_line.rstrip("\n").split("\t")
+            yield WeightedEdge(
+                source=int(fields[index["source_protein_index"]]),
+                target=int(fields[index["target_protein_index"]]),
+                weight=float(fields[index[weight_field]]),
+            )
+
+
+def write_weighted_network(path: Path, edges: list[WeightedEdge]) -> None:
+    edges.sort(key=lambda edge: (edge.source, edge.target, -edge.weight))
+    write_tsv(
+        path,
+        ["source_protein_index", "target_protein_index", "weight"],
+        ([edge.source, edge.target, f"{edge.weight:.6g}"] for edge in edges),
+    )
+
+
+def write_weighted_edge_stream(path: Path, edges: Iterable[WeightedEdge]) -> int:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    count = 0
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        handle.write("source_protein_index\ttarget_protein_index\tweight\n")
+        for edge in edges:
+            handle.write(f"{edge.source}\t{edge.target}\t{edge.weight:.6g}\n")
+            count += 1
+    return count
 
 
 def write_optimized_network(path: Path, edges: list[WeightedEdge]) -> None:

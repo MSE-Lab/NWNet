@@ -60,7 +60,7 @@ igraph>=0.11
 第三部分运行时会打印关键进度信息，包括：
 
 - global 模式下，从 `optimized_network.tsv` 流式写出的 MCL abc 输入文件路径。
-- adaptive 模式下，读取的 `optimized_network.tsv` 路径。
+- adaptive 模式下，流式扫描的 `optimized_network.tsv` 路径。
 - MCL 输入边数和 MCL 模式。
 - Global MCL 的线程数、inflation、cluster 数和输出路径。
 - Adaptive MCL 的 connected component 数量和小 CC 阈值。
@@ -148,7 +148,7 @@ large CC: size >= --min-cc-size-for-adaptive-mcl
 
 小 CC 会直接生成 `skip_small_cc` 决策，不进入 Louvain 分析队列。因此屏幕上的 `Adaptive large CC analysis` 进度条总数只统计大 CC 数量，而不是全部 CC 数量。
 
-Adaptive MCL 需要在 Python 中保留优化网络边表、CC、CC 边表、决策和 cluster 等对象。当前实现会在写出 clusters 和 metrics 后显式删除这些大对象，并调用统一内存释放函数；总流程在每个阶段结束后也会再次尝试释放内存。
+Adaptive MCL 不再一次性把完整 `optimized_network.tsv` 读入 Python。当前实现采用两遍流式处理：第一遍用 Union-Find 划分 connected components 并统计输入边数，第二遍只把需要 Louvain/MCL 的大 CC 边写入独立 `.abc` 分片文件；小 CC 直接作为一个 cluster 输出。
 
 大 CC 会先计算：
 
@@ -170,13 +170,13 @@ Q < 0.3
 
 否则使用 adaptive inflation。
 
-为了减少重复扫描，程序会先一次性建立每个 CC 的边列表：
+大 CC 的边分片保存在：
 
 ```text
-component_edge_lists(edges, components)
+output/intermediates/mcl/adaptive_cc_edges/cc_<cc_id>.abc
 ```
 
-后续每个 CC 直接复用自己的边列表，不再对每个 CC 反复扫描整个优化网络。
+Louvain 决策时只读取当前 CC 的 `.abc` 分片；真正运行外部 MCL 时会直接把该 `.abc` 文件交给 `mcl --abc`，不再为了运行 MCL 把该 CC 的边重新读回 Python。这样 adaptive 模式的常驻内存主要来自 CC 节点集合、节点到 CC 的映射、决策和最终 clusters，而不是完整优化网络边表。
 
 大 CC 的 Louvain 决策会按 `--cpus` 并行执行：
 
@@ -267,12 +267,16 @@ output/intermediates/mcl/
   adaptive/
     clusters.tsv
     mcl_params.json
+  adaptive_cc_edges/
+    cc_00012.abc
   adaptive_jobs/
     cc_00012/
-      input_network.tsv
       params.json
       clusters.tsv
       status.json
+  _stage_runner/
+    mcl_request.json
+    mcl_summary.json
   global/
     input_network.tsv
     clusters.tsv
@@ -364,7 +368,7 @@ python -m unittest discover -s tests -v
 结果：
 
 ```text
-Ran 41 tests
+Ran 48 tests
 OK
 ```
 
