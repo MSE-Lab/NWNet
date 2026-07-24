@@ -17,6 +17,7 @@ from .base_filters import (
     deduplicate_detailed_undirected_edges,
     deduplicate_undirected_edges,
     write_base_filter_from_file,
+    write_rbh_filter_from_alignment_jobs,
 )
 from .graph_io import (
     EdgeRecord,
@@ -48,8 +49,16 @@ def run_pipeline(parameters: NetworkOptimizationParameters) -> dict[str, object]
     log(f"Reading proteins: {parameters.proteins_tsv}")
     proteins = read_proteins(parameters.proteins_tsv)
     log(f"Protein records: {len(proteins)}")
-    log(f"Reading initial network: {parameters.input_network}")
-    input_edge_count = initial_network_counts(parameters.input_network)
+    use_alignment_jobs_for_rbh = can_filter_rbh_from_alignment_jobs(parameters)
+    if use_alignment_jobs_for_rbh:
+        log(f"Reading initial network metadata from alignment jobs: {parameters.alignments_dir}")
+        input_edge_count = initial_network_counts_from_alignment_jobs(
+            parameters.comparison_jobs_tsv,
+            parameters.alignments_dir,
+        )
+    else:
+        log(f"Reading initial network: {parameters.input_network}")
+        input_edge_count = initial_network_counts(parameters.input_network)
     log(f"Initial edges: {input_edge_count}")
     log(f"Base network method: {parameters.network_method}")
     output_dir = parameters.output_dir
@@ -57,13 +66,25 @@ def run_pipeline(parameters: NetworkOptimizationParameters) -> dict[str, object]
     ensure_dir(metrics_dir)
     ensure_dir(output_dir / "cc_pair_alignments")
     base_network_path = output_dir / "base_network.tsv"
-    base_edge_count = write_base_filter_from_file(
-        parameters.input_network,
-        base_network_path,
-        proteins,
-        parameters.network_method,
-        parameters.min_weight,
-    )
+    if use_alignment_jobs_for_rbh:
+        log(
+            f"RBH source: completed genome-pair alignment jobs in {parameters.alignments_dir}; "
+            f"parallel_jobs={parameters.rbh_parallel_jobs}"
+        )
+        base_edge_count = write_rbh_filter_from_alignment_jobs(
+            parameters.comparison_jobs_tsv,
+            parameters.alignments_dir,
+            base_network_path,
+            parallel_jobs=parameters.rbh_parallel_jobs,
+        )
+    else:
+        base_edge_count = write_base_filter_from_file(
+            parameters.input_network,
+            base_network_path,
+            proteins,
+            parameters.network_method,
+            parameters.min_weight,
+        )
     log(f"Base network edges: {base_edge_count}")
     log(f"Wrote base network: {base_network_path}")
     release_memory()
@@ -186,6 +207,41 @@ def initial_network_counts(path: Path) -> int:
     for edge in iter_initial_network(path):
         edge_count += 1
     return edge_count
+
+
+def initial_network_counts_from_alignment_jobs(comparison_jobs_tsv: Path, alignments_dir: Path) -> int:
+    edge_count = 0
+    for job_id in completed_alignment_job_ids(comparison_jobs_tsv):
+        status_path = alignments_dir / job_id / "status.json"
+        try:
+            status = read_json(status_path)
+        except Exception:
+            continue
+        edge_count += int(status.get("num_hits", 0))
+    return edge_count
+
+
+def completed_alignment_job_ids(comparison_jobs_tsv: Path):
+    with comparison_jobs_tsv.open("r", encoding="utf-8") as handle:
+        header = handle.readline().rstrip("\n").split("\t")
+        required = ["job_id", "status"]
+        index = {field: header.index(field) for field in required}
+        for raw_line in handle:
+            if not raw_line.strip():
+                continue
+            fields = raw_line.rstrip("\n").split("\t")
+            if fields[index["status"]] == "done":
+                yield fields[index["job_id"]]
+
+
+def can_filter_rbh_from_alignment_jobs(parameters: NetworkOptimizationParameters) -> bool:
+    return (
+        parameters.network_method == "rbh"
+        and parameters.alignments_dir is not None
+        and parameters.comparison_jobs_tsv is not None
+        and parameters.alignments_dir.exists()
+        and parameters.comparison_jobs_tsv.exists()
+    )
 
 
 def run_representative_alignment(

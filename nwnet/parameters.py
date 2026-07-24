@@ -27,9 +27,12 @@ class NetworkOptimizationParameters:
     proteins_tsv: Path
     sequence_fasta: Path
     output_dir: Path
+    alignments_dir: Path | None = None
+    comparison_jobs_tsv: Path | None = None
     align_method: str = "diamond"
     cpus: int = 1
     network_method: str = "rbh"
+    rbh_parallel_jobs: int = 1
     min_weight: float = 0.2
     min_cc_size_for_representatives: int = 5
     min_representatives: int = 1
@@ -82,6 +85,7 @@ class PipelineParameters:
     weighting: str = "identity"
     force: bool = False
     network_method: str = "rbh"
+    rbh_parallel_jobs: int = 1
     min_weight: float = 0.2
     min_cc_size_for_representatives: int = 5
     min_representatives: int = 1
@@ -120,6 +124,7 @@ def add_pipeline_arguments(subparsers: argparse._SubParsersAction[argparse.Argum
     run.add_argument("--weighting", default="identity", choices=["identity", "bitscore", "evalue"], help="Edge weighting strategy. Default: identity.")
     run.add_argument("--force", action="store_true", help="Rerun completed resumable jobs and allow reuse of an output directory with existing final results.")
     run.add_argument("--network-method", default="rbh", type=parse_network_method, metavar="{rbh,cutoff,GBR}", help="Base network filtering method. GBR uses OrthoFinder-like dynamic query thresholds. Default: rbh.")
+    run.add_argument("--rbh-parallel-jobs", default=1, type=int, help="Genome-pair RBH jobs to process at once when completed alignment jobs are available. Default: 1.")
     run.add_argument("--min-weight", default=0.2, type=float, help="Minimum weight for cutoff filtering. Default: 0.2.")
     run.add_argument("--min-cc-size-for-representatives", default=5, type=int, help="CCs smaller than this do not select representatives. Default: 5.")
     run.add_argument("--max-representatives", default=5, type=int, help="Maximum representatives selected from one CC. Default: 5.")
@@ -160,6 +165,7 @@ def pipeline_parameters_from_args(args: argparse.Namespace) -> PipelineParameter
         weighting=args.weighting,
         force=args.force,
         network_method=args.network_method,
+        rbh_parallel_jobs=max(1, args.rbh_parallel_jobs),
         min_weight=args.min_weight,
         min_cc_size_for_representatives=args.min_cc_size_for_representatives,
         max_representatives=args.max_representatives,
@@ -243,9 +249,12 @@ def network_optimization_parameters(parameters: PipelineParameters) -> NetworkOp
         proteins_tsv=intermediate_root / "mappings" / "proteins.tsv",
         sequence_fasta=intermediate_root / "mappings" / "protein_sequences.faa",
         output_dir=intermediate_root / "network_optimization",
+        alignments_dir=intermediate_root / "alignments",
+        comparison_jobs_tsv=intermediate_root / "manifests" / "comparison_jobs.tsv",
         align_method=parameters.align_method,
         cpus=parameters.cpus,
         network_method=parameters.network_method,
+        rbh_parallel_jobs=parameters.rbh_parallel_jobs,
         min_weight=parameters.min_weight,
         min_cc_size_for_representatives=parameters.min_cc_size_for_representatives,
         min_representatives=parameters.min_representatives,

@@ -6,7 +6,13 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from nwnet.network_optimization.base_filters import apply_base_filter, deduplicate_undirected_edges
+from nwnet.network_optimization.base_filters import (
+    _genome_indexes_by_protein,
+    _record_best,
+    apply_base_filter,
+    deduplicate_undirected_edges,
+    write_rbh_filter_from_alignment_jobs,
+)
 from nwnet.network_optimization.graph_io import EdgeRecord, ProteinInfo
 from nwnet.network_optimization.graph_utils import (
     connected_components,
@@ -73,6 +79,74 @@ class Stage2Tests(unittest.TestCase):
             rbh = apply_base_filter(edges, proteins, "rbh", min_weight=0.2)
 
         self.assertEqual({edge.key(): edge.weight for edge in rbh}, {(0, 1): 0.9})
+
+    def test_best_hit_storage_uses_scalar_until_tie(self) -> None:
+        best_weight: dict[int, float] = {}
+        directed_hits: dict[int, object] = {}
+
+        _record_best(0, 2, 1, 0.9, best_weight, directed_hits)
+        self.assertEqual(directed_hits[next(iter(directed_hits))], 2)
+
+        _record_best(0, 3, 1, 0.9, best_weight, directed_hits)
+        self.assertEqual(directed_hits[next(iter(directed_hits))], (2, 3))
+
+    def test_genome_index_lookup_uses_list_for_dense_protein_indexes(self) -> None:
+        lookup = _genome_indexes_by_protein(_proteins([0, 1, 1]))
+
+        self.assertIsInstance(lookup, list)
+        self.assertEqual(lookup[2], 1)
+
+    def test_genome_index_lookup_uses_dict_for_sparse_protein_indexes(self) -> None:
+        proteins = {
+            0: ProteinInfo(0, "G0|p0", 0, "G0", "p0"),
+            100: ProteinInfo(100, "G1|p100", 1, "G1", "p100"),
+        }
+
+        lookup = _genome_indexes_by_protein(proteins)
+
+        self.assertIsInstance(lookup, dict)
+        self.assertEqual(lookup[100], 1)
+
+    def test_rbh_can_be_written_from_completed_genome_pair_jobs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            alignments_dir = root / "alignments"
+            output_path = root / "base_network.tsv"
+            _write_comparison_manifest(
+                root / "comparison_jobs.tsv",
+                [(0, 1), (1, 0)],
+            )
+            _write_job_hits(
+                alignments_dir / "0__1" / "hits.tsv",
+                [
+                    (0, 2, 0, 1, 0.9),
+                    (0, 3, 0, 1, 0.9),
+                    (1, 2, 0, 1, 0.7),
+                ],
+            )
+            _write_job_hits(
+                alignments_dir / "1__0" / "hits.tsv",
+                [
+                    (2, 0, 1, 0, 0.8),
+                    (3, 0, 1, 0, 0.9),
+                    (2, 1, 1, 0, 0.6),
+                ],
+            )
+
+            count = write_rbh_filter_from_alignment_jobs(
+                root / "comparison_jobs.tsv",
+                alignments_dir,
+                output_path,
+                parallel_jobs=2,
+            )
+
+            self.assertEqual(count, 2)
+            self.assertEqual(
+                output_path.read_text(encoding="utf-8"),
+                "source_protein_index\ttarget_protein_index\tweight\n"
+                "0\t2\t0.9\n"
+                "0\t3\t0.9\n",
+            )
 
     def test_gbr_uses_query_specific_rbh_thresholds(self) -> None:
         proteins = _proteins([0, 0, 1, 1, 2])
@@ -360,6 +434,54 @@ class Stage2Tests(unittest.TestCase):
             self.assertEqual(summary["base_edge_count"], 1)
             self.assertTrue((output_dir / "base_network.tsv").exists())
 
+    def test_pipeline_prefers_completed_alignment_jobs_for_rbh_base_network(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            proteins_tsv = root / "proteins.tsv"
+            initial_network = root / "initial.tsv"
+            sequence_fasta = root / "protein_sequences.faa"
+            output_dir = root / "network_optimization"
+            alignments_dir = root / "alignments"
+            comparison_jobs = root / "comparison_jobs.tsv"
+            proteins_tsv.write_text(
+                "protein_index\tprotein_id\tgenome_index\tgenome_id\tlocal_protein_id\n"
+                "0\tG1|a\t0\tG1\ta\n"
+                "1\tG2|b\t1\tG2\tb\n",
+                encoding="utf-8",
+            )
+            initial_network.write_text(
+                "source_protein_index\ttarget_protein_index\tweight\tidentity\tcoverage\tevalue\tbitscore\n"
+                "0\t1\t0.1\t10\t1.0\t1e-20\t100\n",
+                encoding="utf-8",
+            )
+            sequence_fasta.write_text(">0|G1|a\nMMMM\n>1|G2|b\nMMMM\n", encoding="utf-8")
+            _write_comparison_manifest(comparison_jobs, [(0, 1), (1, 0)])
+            _write_job_hits(alignments_dir / "0__1" / "hits.tsv", [(0, 1, 0, 1, 0.9)])
+            _write_job_hits(alignments_dir / "1__0" / "hits.tsv", [(1, 0, 1, 0, 0.8)])
+
+            with patch(
+                "nwnet.network_optimization.pipeline.write_base_filter_from_file",
+                side_effect=AssertionError("RBH should use completed genome-pair hits when available"),
+            ), patch(
+                "nwnet.network_optimization.pipeline.iter_initial_network",
+                side_effect=AssertionError("job-based RBH should not scan merged initial_network.tsv"),
+            ):
+                summary = run_pipeline(
+                    NetworkOptimizationParameters(
+                        input_network=initial_network,
+                        proteins_tsv=proteins_tsv,
+                        sequence_fasta=sequence_fasta,
+                        output_dir=output_dir,
+                        network_method="rbh",
+                        min_cc_size_for_representatives=5,
+                        alignments_dir=alignments_dir,
+                        comparison_jobs_tsv=comparison_jobs,
+                    )
+                )
+
+            self.assertEqual(summary["base_edge_count"], 1)
+            self.assertIn("0\t1\t0.9\n", (output_dir / "base_network.tsv").read_text(encoding="utf-8"))
+
     def test_cc_pair_resume_requires_matching_signature_and_parameters(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -403,6 +525,25 @@ def _proteins(genomes: list[int]) -> dict[int, ProteinInfo]:
         index: ProteinInfo(index, f"G{genome}|p{index}", genome, f"G{genome}", f"p{index}")
         for index, genome in enumerate(genomes)
     }
+
+
+def _write_comparison_manifest(path: Path, genome_pairs: list[tuple[int, int]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["job_id\tsource_genome_index\ttarget_genome_index\tsource_genome_id\ttarget_genome_id\tstatus\n"]
+    for source, target in genome_pairs:
+        lines.append(f"{source}__{target}\t{source}\t{target}\tG{source}\tG{target}\tdone\n")
+    path.write_text("".join(lines), encoding="utf-8")
+
+
+def _write_job_hits(path: Path, hits: list[tuple[int, int, int, int, float]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = [
+        "query_protein_index\tsubject_protein_index\tquery_genome_index\tsubject_genome_index\t"
+        "identity\tcoverage\tevalue\tbitscore\tweight\n"
+    ]
+    for query, subject, query_genome, subject_genome, weight in hits:
+        lines.append(f"{query}\t{subject}\t{query_genome}\t{subject_genome}\t90\t1\t1e-20\t100\t{weight}\n")
+    path.write_text("".join(lines), encoding="utf-8")
 
 
 if __name__ == "__main__":
