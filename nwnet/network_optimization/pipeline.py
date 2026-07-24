@@ -74,15 +74,16 @@ def run_pipeline(parameters: NetworkOptimizationParameters) -> dict[str, object]
     ensure_dir(output_dir / "cc_pair_alignments")
     base_network_path = output_dir / "base_network.tsv"
     if use_alignment_jobs_for_rbh:
+        rbh_parallel_jobs = resolve_rbh_parallel_jobs(parameters)
         log(
             f"RBH source: completed genome-pair alignment jobs in {parameters.alignments_dir}; "
-            f"parallel_jobs={parameters.rbh_parallel_jobs}"
+            f"parallel_jobs={rbh_parallel_jobs}"
         )
         base_edge_count = write_rbh_filter_from_alignment_jobs(
             parameters.comparison_jobs_tsv,
             parameters.alignments_dir,
             base_network_path,
-            parallel_jobs=parameters.rbh_parallel_jobs,
+            parallel_jobs=rbh_parallel_jobs,
         )
     else:
         base_edge_count = write_base_filter_from_file(
@@ -249,6 +250,12 @@ def can_filter_rbh_from_alignment_jobs(parameters: NetworkOptimizationParameters
         and parameters.alignments_dir.exists()
         and parameters.comparison_jobs_tsv.exists()
     )
+
+
+def resolve_rbh_parallel_jobs(parameters: NetworkOptimizationParameters) -> int:
+    if parameters.rbh_parallel_jobs is not None:
+        return max(1, parameters.rbh_parallel_jobs)
+    return max(1, parameters.cpus // 2)
 
 
 def run_representative_alignment(

@@ -34,6 +34,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def network_optimization_parameters_from_json(data: dict[str, object]) -> NetworkOptimizationParameters:
+    raw_rbh_parallel_jobs = data.get("rbh_parallel_jobs")
     return NetworkOptimizationParameters(
         input_network=Path(str(data["input_network"])),
         proteins_tsv=Path(str(data["proteins_tsv"])),
@@ -44,7 +45,7 @@ def network_optimization_parameters_from_json(data: dict[str, object]) -> Networ
         align_method=str(data.get("align_method", "diamond")),
         cpus=int(data.get("cpus", 1)),
         network_method=str(data.get("network_method", "rbh")),
-        rbh_parallel_jobs=int(data.get("rbh_parallel_jobs", 1)),
+        rbh_parallel_jobs=int(raw_rbh_parallel_jobs) if raw_rbh_parallel_jobs is not None else None,
         min_weight=float(data.get("min_weight", 0.2)),
         min_cc_size_for_representatives=int(data.get("min_cc_size_for_representatives", 5)),
         min_representatives=int(data.get("min_representatives", 1)),

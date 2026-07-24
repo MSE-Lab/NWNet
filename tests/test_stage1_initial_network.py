@@ -234,6 +234,20 @@ class Stage1Tests(unittest.TestCase):
         parameters = pipeline_parameters_from_args(args)
         self.assertEqual(parameters.rbh_parallel_jobs, 3)
 
+    def test_cli_run_defaults_rbh_parallel_jobs_to_auto(self) -> None:
+        parser = build_parser()
+        args = parser.parse_args(
+            [
+                "run",
+                "--input-dir",
+                "input",
+                "--output-dir",
+                "output",
+            ]
+        )
+        parameters = pipeline_parameters_from_args(args)
+        self.assertIsNone(parameters.rbh_parallel_jobs)
+
     def test_preflight_checks_mcl_for_adaptive_mode(self) -> None:
         fake_backend = FakeBackend()
         with (

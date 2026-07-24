@@ -26,6 +26,7 @@ from nwnet.network_optimization.graph_utils import (
 from nwnet.parameters import NetworkOptimizationParameters
 from nwnet.network_optimization.jobs import CcPairJob, is_job_complete, write_done_status
 from nwnet.network_optimization.pipeline import cc_fasta_status_path, is_cc_fasta_current, run_pipeline
+from nwnet.stage_runner import network_optimization_parameters_from_json
 from nwnet.network_optimization.meta_graph import MetaComponentInfo, direct_cc_pair_jobs
 from nwnet.network_optimization.representatives import component_infos, select_representatives
 
@@ -557,6 +558,108 @@ class Stage2Tests(unittest.TestCase):
 
             self.assertEqual(summary["base_edge_count"], 1)
             self.assertIn("0\t1\t0.9\n", (output_dir / "base_network.tsv").read_text(encoding="utf-8"))
+
+    def test_job_based_rbh_defaults_to_half_of_cpu_budget(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            proteins_tsv = root / "proteins.tsv"
+            initial_network = root / "initial.tsv"
+            sequence_fasta = root / "protein_sequences.faa"
+            output_dir = root / "network_optimization"
+            alignments_dir = root / "alignments"
+            comparison_jobs = root / "comparison_jobs.tsv"
+            observed: dict[str, int] = {}
+            _write_proteins_tsv(proteins_tsv, 501)
+            initial_network.write_text(
+                "source_protein_index\ttarget_protein_index\tweight\tidentity\tcoverage\tevalue\tbitscore\n",
+                encoding="utf-8",
+            )
+            sequence_fasta.write_text("", encoding="utf-8")
+            _write_comparison_manifest(comparison_jobs, [(0, 1), (1, 0)])
+            alignments_dir.mkdir()
+
+            def write_empty_base_network(_manifest, _alignments_dir, output_path, *, parallel_jobs=1):
+                observed["parallel_jobs"] = parallel_jobs
+                output_path.write_text("source_protein_index\ttarget_protein_index\tweight\n", encoding="utf-8")
+                return 0
+
+            with patch(
+                "nwnet.network_optimization.pipeline.write_rbh_filter_from_alignment_jobs",
+                side_effect=write_empty_base_network,
+            ):
+                run_pipeline(
+                    NetworkOptimizationParameters(
+                        input_network=initial_network,
+                        proteins_tsv=proteins_tsv,
+                        sequence_fasta=sequence_fasta,
+                        output_dir=output_dir,
+                        cpus=56,
+                        network_method="rbh",
+                        min_cc_size_for_representatives=5,
+                        alignments_dir=alignments_dir,
+                        comparison_jobs_tsv=comparison_jobs,
+                    )
+                )
+
+            self.assertEqual(observed["parallel_jobs"], 28)
+
+    def test_job_based_rbh_respects_explicit_parallel_jobs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            proteins_tsv = root / "proteins.tsv"
+            initial_network = root / "initial.tsv"
+            sequence_fasta = root / "protein_sequences.faa"
+            output_dir = root / "network_optimization"
+            alignments_dir = root / "alignments"
+            comparison_jobs = root / "comparison_jobs.tsv"
+            observed: dict[str, int] = {}
+            _write_proteins_tsv(proteins_tsv, 501)
+            initial_network.write_text(
+                "source_protein_index\ttarget_protein_index\tweight\tidentity\tcoverage\tevalue\tbitscore\n",
+                encoding="utf-8",
+            )
+            sequence_fasta.write_text("", encoding="utf-8")
+            _write_comparison_manifest(comparison_jobs, [(0, 1), (1, 0)])
+            alignments_dir.mkdir()
+
+            def write_empty_base_network(_manifest, _alignments_dir, output_path, *, parallel_jobs=1):
+                observed["parallel_jobs"] = parallel_jobs
+                output_path.write_text("source_protein_index\ttarget_protein_index\tweight\n", encoding="utf-8")
+                return 0
+
+            with patch(
+                "nwnet.network_optimization.pipeline.write_rbh_filter_from_alignment_jobs",
+                side_effect=write_empty_base_network,
+            ):
+                run_pipeline(
+                    NetworkOptimizationParameters(
+                        input_network=initial_network,
+                        proteins_tsv=proteins_tsv,
+                        sequence_fasta=sequence_fasta,
+                        output_dir=output_dir,
+                        cpus=56,
+                        network_method="rbh",
+                        rbh_parallel_jobs=3,
+                        min_cc_size_for_representatives=5,
+                        alignments_dir=alignments_dir,
+                        comparison_jobs_tsv=comparison_jobs,
+                    )
+                )
+
+            self.assertEqual(observed["parallel_jobs"], 3)
+
+    def test_stage_runner_preserves_auto_rbh_parallel_jobs(self) -> None:
+        parameters = network_optimization_parameters_from_json(
+            {
+                "input_network": "initial.tsv",
+                "proteins_tsv": "proteins.tsv",
+                "sequence_fasta": "protein_sequences.faa",
+                "output_dir": "network_optimization",
+                "rbh_parallel_jobs": None,
+            }
+        )
+
+        self.assertIsNone(parameters.rbh_parallel_jobs)
 
     def test_cc_pair_resume_requires_matching_signature_and_parameters(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
