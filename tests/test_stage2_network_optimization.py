@@ -11,6 +11,7 @@ from nwnet.network_optimization.base_filters import (
     _record_best,
     apply_base_filter,
     deduplicate_undirected_edges,
+    write_base_filter_from_file,
     write_rbh_filter_from_alignment_jobs,
 )
 from nwnet.network_optimization.graph_io import EdgeRecord, ProteinInfo
@@ -42,43 +43,80 @@ class Stage2Tests(unittest.TestCase):
         self.assertEqual(deduplicated[0].target, 2)
         self.assertEqual(deduplicated[0].weight, 0.5)
 
-    def test_rbh_retains_tied_bidirectional_best_hits(self) -> None:
-        proteins = _proteins([0, 0, 1, 1])
-        edges = [
-            EdgeRecord(0, 2, 0.9),
-            EdgeRecord(0, 3, 0.9),
-            EdgeRecord(2, 0, 0.9),
-            EdgeRecord(3, 0, 0.9),
-            EdgeRecord(1, 2, 0.2),
-            EdgeRecord(1, 3, 0.8),
-        ]
-        rbh = apply_base_filter(edges, proteins, "rbh", min_weight=0.2)
-        self.assertEqual({edge.key() for edge in rbh}, {(0, 2), (0, 3)})
+    def test_rbh_retains_tied_bidirectional_best_hits_from_alignment_jobs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            alignments_dir = root / "alignments"
+            output_path = root / "base_network.tsv"
+            _write_comparison_manifest(root / "comparison_jobs.tsv", [(0, 1), (1, 0)])
+            _write_job_hits(
+                alignments_dir / "0__1" / "hits.tsv",
+                [
+                    (0, 2, 0, 1, 0.9),
+                    (0, 3, 0, 1, 0.9),
+                    (1, 2, 0, 1, 0.2),
+                    (1, 3, 0, 1, 0.8),
+                ],
+            )
+            _write_job_hits(
+                alignments_dir / "1__0" / "hits.tsv",
+                [
+                    (2, 0, 1, 0, 0.9),
+                    (3, 0, 1, 0, 0.9),
+                ],
+            )
 
-    def test_rbh_rejects_one_way_hits(self) -> None:
+            count = write_rbh_filter_from_alignment_jobs(
+                root / "comparison_jobs.tsv",
+                alignments_dir,
+                output_path,
+            )
+
+            self.assertEqual(count, 2)
+            self.assertIn("0\t2\t0.9\n", output_path.read_text(encoding="utf-8"))
+            self.assertIn("0\t3\t0.9\n", output_path.read_text(encoding="utf-8"))
+
+    def test_rbh_rejects_one_way_hits_from_alignment_jobs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            alignments_dir = root / "alignments"
+            output_path = root / "base_network.tsv"
+            _write_comparison_manifest(root / "comparison_jobs.tsv", [(0, 1), (1, 0)])
+            _write_job_hits(alignments_dir / "0__1" / "hits.tsv", [(0, 1, 0, 1, 0.9)])
+            _write_job_hits(alignments_dir / "1__0" / "hits.tsv", [])
+
+            count = write_rbh_filter_from_alignment_jobs(
+                root / "comparison_jobs.tsv",
+                alignments_dir,
+                output_path,
+            )
+
+            self.assertEqual(count, 0)
+
+    def test_in_memory_rbh_filter_is_disabled(self) -> None:
         proteins = _proteins([0, 1])
-        edges = [EdgeRecord(0, 1, 0.9)]
-
-        rbh = apply_base_filter(edges, proteins, "rbh", min_weight=0.2)
-
-        self.assertEqual(rbh, [])
-
-    def test_rbh_deduplicates_retained_edges_without_materializing_retained_list(self) -> None:
-        proteins = _proteins([0, 1])
         edges = [
-            EdgeRecord(0, 1, 0.8),
-            EdgeRecord(1, 0, 0.7),
             EdgeRecord(0, 1, 0.9),
             EdgeRecord(1, 0, 0.9),
         ]
 
-        with patch(
-            "nwnet.network_optimization.base_filters.deduplicate_undirected_edges",
-            side_effect=AssertionError("RBH should deduplicate retained edges in one pass"),
-        ):
-            rbh = apply_base_filter(edges, proteins, "rbh", min_weight=0.2)
+        with self.assertRaisesRegex(ValueError, "job-based RBH"):
+            apply_base_filter(edges, proteins, "rbh", min_weight=0.2)
 
-        self.assertEqual({edge.key(): edge.weight for edge in rbh}, {(0, 1): 0.9})
+    def test_file_rbh_filter_is_disabled(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            input_path = root / "initial.tsv"
+            output_path = root / "base_network.tsv"
+            input_path.write_text(
+                "source_protein_index\ttarget_protein_index\tweight\tidentity\tcoverage\tevalue\tbitscore\n"
+                "0\t1\t0.9\t90\t1\t1e-20\t100\n"
+                "1\t0\t0.9\t90\t1\t1e-20\t100\n",
+                encoding="utf-8",
+            )
+
+            with self.assertRaisesRegex(ValueError, "job-based RBH"):
+                write_base_filter_from_file(input_path, output_path, _proteins([0, 1]), "rbh", min_weight=0.2)
 
     def test_best_hit_storage_uses_scalar_until_tie(self) -> None:
         best_weight: dict[int, float] = {}
@@ -357,7 +395,7 @@ class Stage2Tests(unittest.TestCase):
             metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
             self.assertNotIn("deduplicated_edge_count", metrics)
 
-    def test_pipeline_streams_initial_network_without_full_edge_list(self) -> None:
+    def test_pipeline_requires_alignment_jobs_for_rbh(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             proteins_tsv = root / "proteins.tsv"
@@ -378,11 +416,8 @@ class Stage2Tests(unittest.TestCase):
             )
             sequence_fasta.write_text(">0|G1|a\nMMMM\n>1|G2|b\nMMMM\n", encoding="utf-8")
 
-            with patch(
-                "nwnet.network_optimization.graph_io.read_initial_network",
-                side_effect=AssertionError("Stage 2 should stream initial_network.tsv"),
-            ):
-                summary = run_pipeline(
+            with self.assertRaisesRegex(ValueError, "job-based RBH"):
+                run_pipeline(
                     NetworkOptimizationParameters(
                         input_network=initial_network,
                         proteins_tsv=proteins_tsv,
@@ -392,8 +427,6 @@ class Stage2Tests(unittest.TestCase):
                         min_cc_size_for_representatives=5,
                     )
                 )
-
-            self.assertEqual(summary["optimized_edge_count"], 1)
 
     def test_pipeline_writes_base_network_checkpoint_without_returning_base_edge_list(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -426,7 +459,7 @@ class Stage2Tests(unittest.TestCase):
                         proteins_tsv=proteins_tsv,
                         sequence_fasta=sequence_fasta,
                         output_dir=output_dir,
-                        network_method="rbh",
+                        network_method="cutoff",
                         min_cc_size_for_representatives=5,
                     )
                 )

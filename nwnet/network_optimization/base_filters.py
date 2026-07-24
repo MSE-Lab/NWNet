@@ -60,7 +60,7 @@ def apply_base_filter(
     min_weight: float,
 ) -> list[WeightedEdge]:
     if method == "rbh":
-        return filter_rbh(edges, proteins)
+        raise ValueError(_JOB_BASED_RBH_REQUIRED)
     if method == "cutoff":
         return deduplicate_undirected_edges(edge for edge in edges if edge.weight >= min_weight)
     if method == "GBR":
@@ -75,7 +75,7 @@ def apply_base_filter_from_file(
     min_weight: float,
 ) -> list[WeightedEdge]:
     if method == "rbh":
-        return filter_rbh_from_file(path, proteins)
+        raise ValueError(_JOB_BASED_RBH_REQUIRED)
     if method == "cutoff":
         return deduplicate_undirected_edges(edge for edge in iter_initial_network(path) if edge.weight >= min_weight)
     if method == "GBR":
@@ -91,7 +91,7 @@ def write_base_filter_from_file(
     min_weight: float,
 ) -> int:
     if method == "rbh":
-        edges = filter_rbh_from_file_iter(input_path, proteins)
+        raise ValueError(_JOB_BASED_RBH_REQUIRED)
     elif method == "cutoff":
         edges = deduplicate_undirected_edges(edge for edge in iter_initial_network(input_path) if edge.weight >= min_weight)
     elif method == "GBR":
@@ -99,6 +99,12 @@ def write_base_filter_from_file(
     else:
         raise ValueError(f"Unsupported network_method: {method}")
     return write_weighted_edge_stream(output_path, edges)
+
+
+_JOB_BASED_RBH_REQUIRED = (
+    "RBH filtering requires job-based RBH from completed genome-pair alignment jobs; "
+    "provide alignments_dir and comparison_jobs_tsv instead of filtering initial_network.tsv."
+)
 
 
 def write_rbh_filter_from_alignment_jobs(
@@ -132,56 +138,6 @@ def write_rbh_filter_from_alignment_jobs(
                 ]
                 pair_outputs = [future.result() for future in futures]
         return _merge_pair_rbh_outputs(output_path, pair_outputs)
-
-
-def filter_rbh(edges: list[EdgeRecord], proteins: dict[int, ProteinInfo]) -> list[WeightedEdge]:
-    genome_by_protein = _genome_indexes_by_protein(proteins)
-    best_weight: dict[int, float] = {}
-    directed_hits: dict[int, BestHitTargets] = {}
-
-    for edge in edges:
-        target_genome = genome_by_protein[edge.target]
-        _record_best(edge.source, edge.target, target_genome, edge.weight, best_weight, directed_hits)
-
-    retained_best: dict[int, WeightedEdge] = {}
-    for edge in edges:
-        source_genome = genome_by_protein[edge.source]
-        target_genome = genome_by_protein[edge.target]
-        forward = directed_hits.get(pack_directed_pair(edge.source, target_genome))
-        reverse = directed_hits.get(pack_directed_pair(edge.target, source_genome))
-        if (
-            _hit_contains(forward, edge.target)
-            and _hit_contains(reverse, edge.source)
-        ):
-            _record_undirected_best(edge, retained_best)
-    return list(retained_best.values())
-
-
-def filter_rbh_from_file(path: Path, proteins: dict[int, ProteinInfo]) -> list[WeightedEdge]:
-    return list(filter_rbh_from_file_iter(path, proteins))
-
-
-def filter_rbh_from_file_iter(path: Path, proteins: dict[int, ProteinInfo]) -> Iterable[WeightedEdge]:
-    genome_by_protein = _genome_indexes_by_protein(proteins)
-    best_weight: dict[int, float] = {}
-    directed_hits: dict[int, BestHitTargets] = {}
-
-    for edge in iter_initial_network(path):
-        target_genome = genome_by_protein[edge.target]
-        _record_best(edge.source, edge.target, target_genome, edge.weight, best_weight, directed_hits)
-
-    retained_best: dict[int, WeightedEdge] = {}
-    for edge in iter_initial_network(path):
-        source_genome = genome_by_protein[edge.source]
-        target_genome = genome_by_protein[edge.target]
-        forward = directed_hits.get(pack_directed_pair(edge.source, target_genome))
-        reverse = directed_hits.get(pack_directed_pair(edge.target, source_genome))
-        if (
-            _hit_contains(forward, edge.target)
-            and _hit_contains(reverse, edge.source)
-        ):
-            _record_undirected_best(edge, retained_best)
-    return retained_best.values()
 
 
 def filter_gbr(edges: list[EdgeRecord], proteins: dict[int, ProteinInfo]) -> list[WeightedEdge]:

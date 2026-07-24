@@ -50,6 +50,11 @@ def run_pipeline(parameters: NetworkOptimizationParameters) -> dict[str, object]
     proteins = read_proteins(parameters.proteins_tsv)
     log(f"Protein records: {len(proteins)}")
     use_alignment_jobs_for_rbh = can_filter_rbh_from_alignment_jobs(parameters)
+    if parameters.network_method == "rbh" and not use_alignment_jobs_for_rbh:
+        raise ValueError(
+            "RBH filtering requires completed genome-pair alignment jobs; "
+            "provide alignments_dir and comparison_jobs_tsv so Stage 2 can use job-based RBH."
+        )
     if use_alignment_jobs_for_rbh:
         log(f"Reading initial network metadata from alignment jobs: {parameters.alignments_dir}")
         input_edge_count = initial_network_counts_from_alignment_jobs(
