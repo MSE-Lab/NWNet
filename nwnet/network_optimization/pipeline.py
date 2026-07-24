@@ -16,6 +16,7 @@ from .base_filters import (
     apply_base_filter_from_file,
     deduplicate_detailed_undirected_edges,
     deduplicate_undirected_edges,
+    requires_job_based_rbh,
     write_base_filter_from_file,
     write_rbh_filter_from_alignment_jobs,
 )
@@ -49,10 +50,11 @@ def run_pipeline(parameters: NetworkOptimizationParameters) -> dict[str, object]
     log(f"Reading proteins: {parameters.proteins_tsv}")
     proteins = read_proteins(parameters.proteins_tsv)
     log(f"Protein records: {len(proteins)}")
-    use_alignment_jobs_for_rbh = can_filter_rbh_from_alignment_jobs(parameters)
-    if parameters.network_method == "rbh" and not use_alignment_jobs_for_rbh:
+    needs_job_based_rbh = parameters.network_method == "rbh" and requires_job_based_rbh(proteins)
+    use_alignment_jobs_for_rbh = needs_job_based_rbh and can_filter_rbh_from_alignment_jobs(parameters)
+    if needs_job_based_rbh and not use_alignment_jobs_for_rbh:
         raise ValueError(
-            "RBH filtering requires completed genome-pair alignment jobs; "
+            "RBH filtering for more than 500 genomes requires completed genome-pair alignment jobs; "
             "provide alignments_dir and comparison_jobs_tsv so Stage 2 can use job-based RBH."
         )
     if use_alignment_jobs_for_rbh:

@@ -93,17 +93,18 @@ class Stage2Tests(unittest.TestCase):
 
             self.assertEqual(count, 0)
 
-    def test_in_memory_rbh_filter_is_disabled(self) -> None:
+    def test_in_memory_rbh_filter_is_available_for_small_genome_count(self) -> None:
         proteins = _proteins([0, 1])
         edges = [
             EdgeRecord(0, 1, 0.9),
             EdgeRecord(1, 0, 0.9),
         ]
 
-        with self.assertRaisesRegex(ValueError, "job-based RBH"):
-            apply_base_filter(edges, proteins, "rbh", min_weight=0.2)
+        rbh = apply_base_filter(edges, proteins, "rbh", min_weight=0.2)
 
-    def test_file_rbh_filter_is_disabled(self) -> None:
+        self.assertEqual({edge.key(): edge.weight for edge in rbh}, {(0, 1): 0.9})
+
+    def test_file_rbh_filter_is_available_for_small_genome_count(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             input_path = root / "initial.tsv"
@@ -115,8 +116,25 @@ class Stage2Tests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            with self.assertRaisesRegex(ValueError, "job-based RBH"):
-                write_base_filter_from_file(input_path, output_path, _proteins([0, 1]), "rbh", min_weight=0.2)
+            count = write_base_filter_from_file(input_path, output_path, _proteins([0, 1]), "rbh", min_weight=0.2)
+
+            self.assertEqual(count, 1)
+            self.assertIn("0\t1\t0.9\n", output_path.read_text(encoding="utf-8"))
+
+    def test_file_rbh_filter_requires_job_based_for_large_genome_count(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            input_path = root / "initial.tsv"
+            output_path = root / "base_network.tsv"
+            input_path.write_text(
+                "source_protein_index\ttarget_protein_index\tweight\tidentity\tcoverage\tevalue\tbitscore\n"
+                "0\t1\t0.9\t90\t1\t1e-20\t100\n"
+                "1\t0\t0.9\t90\t1\t1e-20\t100\n",
+                encoding="utf-8",
+            )
+
+            with self.assertRaisesRegex(ValueError, "more than 500 genomes"):
+                write_base_filter_from_file(input_path, output_path, _proteins(list(range(501))), "rbh", min_weight=0.2)
 
     def test_best_hit_storage_uses_scalar_until_tie(self) -> None:
         best_weight: dict[int, float] = {}
@@ -395,7 +413,7 @@ class Stage2Tests(unittest.TestCase):
             metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
             self.assertNotIn("deduplicated_edge_count", metrics)
 
-    def test_pipeline_requires_alignment_jobs_for_rbh(self) -> None:
+    def test_pipeline_uses_global_rbh_below_genome_threshold(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             proteins_tsv = root / "proteins.tsv"
@@ -416,7 +434,37 @@ class Stage2Tests(unittest.TestCase):
             )
             sequence_fasta.write_text(">0|G1|a\nMMMM\n>1|G2|b\nMMMM\n", encoding="utf-8")
 
-            with self.assertRaisesRegex(ValueError, "job-based RBH"):
+            summary = run_pipeline(
+                NetworkOptimizationParameters(
+                    input_network=initial_network,
+                    proteins_tsv=proteins_tsv,
+                    sequence_fasta=sequence_fasta,
+                    output_dir=output_dir,
+                    network_method="rbh",
+                    min_cc_size_for_representatives=5,
+                )
+            )
+
+            self.assertEqual(summary["base_edge_count"], 1)
+            self.assertIn("0\t1\t0.5\n", (output_dir / "base_network.tsv").read_text(encoding="utf-8"))
+
+    def test_pipeline_requires_alignment_jobs_for_large_rbh(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            proteins_tsv = root / "proteins.tsv"
+            initial_network = root / "initial.tsv"
+            sequence_fasta = root / "protein_sequences.faa"
+            output_dir = root / "network_optimization"
+            _write_proteins_tsv(proteins_tsv, 501)
+            initial_network.write_text(
+                "source_protein_index\ttarget_protein_index\tweight\tidentity\tcoverage\tevalue\tbitscore\n"
+                "0\t1\t0.5\t50\t1.0\t1e-20\t100\n"
+                "1\t0\t0.5\t50\t1.0\t1e-20\t100\n",
+                encoding="utf-8",
+            )
+            sequence_fasta.write_text(">0|G0|p0\nMMMM\n>1|G1|p1\nMMMM\n", encoding="utf-8")
+
+            with self.assertRaisesRegex(ValueError, "more than 500 genomes"):
                 run_pipeline(
                     NetworkOptimizationParameters(
                         input_network=initial_network,
@@ -467,7 +515,7 @@ class Stage2Tests(unittest.TestCase):
             self.assertEqual(summary["base_edge_count"], 1)
             self.assertTrue((output_dir / "base_network.tsv").exists())
 
-    def test_pipeline_prefers_completed_alignment_jobs_for_rbh_base_network(self) -> None:
+    def test_pipeline_uses_completed_alignment_jobs_for_large_rbh_base_network(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             proteins_tsv = root / "proteins.tsv"
@@ -476,18 +524,13 @@ class Stage2Tests(unittest.TestCase):
             output_dir = root / "network_optimization"
             alignments_dir = root / "alignments"
             comparison_jobs = root / "comparison_jobs.tsv"
-            proteins_tsv.write_text(
-                "protein_index\tprotein_id\tgenome_index\tgenome_id\tlocal_protein_id\n"
-                "0\tG1|a\t0\tG1\ta\n"
-                "1\tG2|b\t1\tG2\tb\n",
-                encoding="utf-8",
-            )
+            _write_proteins_tsv(proteins_tsv, 501)
             initial_network.write_text(
                 "source_protein_index\ttarget_protein_index\tweight\tidentity\tcoverage\tevalue\tbitscore\n"
                 "0\t1\t0.1\t10\t1.0\t1e-20\t100\n",
                 encoding="utf-8",
             )
-            sequence_fasta.write_text(">0|G1|a\nMMMM\n>1|G2|b\nMMMM\n", encoding="utf-8")
+            sequence_fasta.write_text(">0|G0|p0\nMMMM\n>1|G1|p1\nMMMM\n", encoding="utf-8")
             _write_comparison_manifest(comparison_jobs, [(0, 1), (1, 0)])
             _write_job_hits(alignments_dir / "0__1" / "hits.tsv", [(0, 1, 0, 1, 0.9)])
             _write_job_hits(alignments_dir / "1__0" / "hits.tsv", [(1, 0, 1, 0, 0.8)])
@@ -558,6 +601,13 @@ def _proteins(genomes: list[int]) -> dict[int, ProteinInfo]:
         index: ProteinInfo(index, f"G{genome}|p{index}", genome, f"G{genome}", f"p{index}")
         for index, genome in enumerate(genomes)
     }
+
+
+def _write_proteins_tsv(path: Path, genome_count: int) -> None:
+    lines = ["protein_index\tprotein_id\tgenome_index\tgenome_id\tlocal_protein_id\n"]
+    for index in range(genome_count):
+        lines.append(f"{index}\tG{index}|p{index}\t{index}\tG{index}\tp{index}\n")
+    path.write_text("".join(lines), encoding="utf-8")
 
 
 def _write_comparison_manifest(path: Path, genome_pairs: list[tuple[int, int]]) -> None:
