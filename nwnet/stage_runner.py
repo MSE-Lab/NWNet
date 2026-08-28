@@ -61,6 +61,7 @@ def network_optimization_parameters_from_json(data: dict[str, object]) -> Networ
 
 
 def mcl_parameters_from_json(data: dict[str, object]) -> MclParameters:
+    raw_proteins_tsv = data.get("proteins_tsv")
     return MclParameters(
         input_network=Path(str(data["input_network"])),
         output_dir=Path(str(data["output_dir"])),
@@ -70,7 +71,10 @@ def mcl_parameters_from_json(data: dict[str, object]) -> MclParameters:
         min_cc_size_for_adaptive_mcl=int(data.get("min_cc_size_for_adaptive_mcl", 10)),
         modularity_threshold=float(data.get("modularity_threshold", 0.3)),
         inflation_min=float(data.get("inflation_min", 1.2)),
-        inflation_max=float(data.get("inflation_max", 2.4)),
+        inflation_max=float(data.get("inflation_max", 1.5)),
+        proteins_tsv=Path(str(raw_proteins_tsv)) if raw_proteins_tsv is not None else None,
+        genome_coverage_threshold=float(data.get("genome_coverage_threshold", 0.9)),
+        single_copy_threshold=float(data.get("single_copy_threshold", 0.9)),
         cpus=int(data.get("cpus", 1)),
         force=bool(data.get("force", False)),
     )

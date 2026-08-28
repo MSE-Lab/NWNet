@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
@@ -100,6 +101,12 @@ def run_adaptive_pipeline(parameters: MclParameters) -> dict[str, object]:
     ensure_dir(jobs_dir)
     ensure_dir(edge_dir)
 
+    protein_to_genome, genome_count = load_protein_to_genome(parameters.proteins_tsv)
+    if genome_count:
+        log(f"Loaded genome coverage mapping: proteins={len(protein_to_genome)}, genomes={genome_count}")
+    else:
+        log("No genome coverage mapping available; core single-copy override is disabled")
+
     scan = scan_adaptive_components(parameters.input_network)
     components = scan.components
     log(f"Adaptive MCL connected components: {len(components)}")
@@ -144,7 +151,15 @@ def run_adaptive_pipeline(parameters: MclParameters) -> dict[str, object]:
         log(f"Running Louvain decisions: pending={len(large_jobs)}, parallel_jobs={max_workers}")
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
             futures = [
-                executor.submit(decide_large_cc_action_from_file, parameters, cc_id, component, edge_path)
+                executor.submit(
+                    decide_large_cc_action_from_file,
+                    parameters,
+                    cc_id,
+                    component,
+                    edge_path,
+                    protein_to_genome,
+                    genome_count,
+                )
                 for cc_id, component, edge_path, _edge_count in large_jobs
             ]
             completed = 0
@@ -160,7 +175,7 @@ def run_adaptive_pipeline(parameters: MclParameters) -> dict[str, object]:
 
     decisions = [decisions_by_cc[cc_id] for cc_id in range(len(components))]
 
-    log(f"Adaptive CC decisions: skip_small={sum(1 for decision in decisions if decision.mcl_action == 'skip_small_cc')}, default_inflation={sum(1 for decision in decisions if decision.mcl_action == 'default_inflation')}, adaptive_inflation={sum(1 for decision in decisions if decision.mcl_action == 'adaptive_inflation')}")
+    log(f"Adaptive CC decisions: skip_small={sum(1 for decision in decisions if decision.mcl_action == 'skip_small_cc')}, core_single_copy_override={sum(1 for decision in decisions if decision.mcl_action == 'core_single_copy_override')}, default_inflation={sum(1 for decision in decisions if decision.mcl_action == 'default_inflation')}, adaptive_inflation={sum(1 for decision in decisions if decision.mcl_action == 'adaptive_inflation')}")
 
     if runnable:
         log(f"Adaptive MCL jobs requiring external MCL: {len(runnable)}")
@@ -226,6 +241,7 @@ def run_adaptive_pipeline(parameters: MclParameters) -> dict[str, object]:
     input_edge_count = scan.edge_count
     cc_count = len(components)
     skip_small_cc_count = sum(1 for decision in decisions if decision.mcl_action == "skip_small_cc")
+    core_single_copy_override_cc_count = sum(1 for decision in decisions if decision.mcl_action == "core_single_copy_override")
     default_inflation_cc_count = sum(1 for decision in decisions if decision.mcl_action == "default_inflation")
     adaptive_inflation_cc_count = sum(1 for decision in decisions if decision.mcl_action == "adaptive_inflation")
     cluster_count = len(clusters)
@@ -243,13 +259,54 @@ def run_adaptive_pipeline(parameters: MclParameters) -> dict[str, object]:
         "input_edge_count": input_edge_count,
         "cc_count": cc_count,
         "skip_small_cc_count": skip_small_cc_count,
+        "core_single_copy_override_cc_count": core_single_copy_override_cc_count,
         "default_inflation_cc_count": default_inflation_cc_count,
         "adaptive_inflation_cc_count": adaptive_inflation_cc_count,
         "cluster_count": cluster_count,
     }
-    del scan, components, decisions_by_cc, clusters, runnable, large_jobs, decisions
+    del scan, components, decisions_by_cc, clusters, runnable, large_jobs, decisions, protein_to_genome
     release_memory()
     return summary
+
+
+def load_protein_to_genome(proteins_tsv: Path | None) -> tuple[list[int], int]:
+    """Load a protein_index -> genome_index mapping used for genome coverage metrics.
+
+    Returns an empty list and genome_count=0 when no mapping is configured or the
+    file is missing, in which case the core single-copy override is simply disabled
+    (equivalent to prior behaviour based purely on topology).
+    """
+    if proteins_tsv is None or not proteins_tsv.exists():
+        return [], 0
+    pairs: list[tuple[int, int]] = []
+    max_protein_index = -1
+    max_genome_index = -1
+    with proteins_tsv.open("r", encoding="utf-8", newline="") as handle:
+        reader = csv.reader(handle, delimiter="\t")
+        header = next(reader, None)
+        if header is None:
+            return [], 0
+        index = {name: position for position, name in enumerate(header)}
+        if "protein_index" not in index or "genome_index" not in index:
+            return [], 0
+        protein_col = index["protein_index"]
+        genome_col = index["genome_index"]
+        for row in reader:
+            if not row:
+                continue
+            protein_index = int(row[protein_col])
+            genome_index = int(row[genome_col])
+            pairs.append((protein_index, genome_index))
+            if protein_index > max_protein_index:
+                max_protein_index = protein_index
+            if genome_index > max_genome_index:
+                max_genome_index = genome_index
+    if max_protein_index < 0 or max_genome_index < 0:
+        return [], 0
+    protein_to_genome = [-1] * (max_protein_index + 1)
+    for protein_index, genome_index in pairs:
+        protein_to_genome[protein_index] = genome_index
+    return protein_to_genome, max_genome_index + 1
 
 
 def scan_adaptive_components(path: Path) -> AdaptiveGraphScan:
@@ -357,6 +414,8 @@ def decide_large_cc_action(
     cc_id: int,
     component: set[int],
     cc_edges: list[MclEdge],
+    protein_to_genome: list[int] | None = None,
+    genome_count: int = 0,
 ) -> CcMclDecision:
     return decide_cc_action(
         cc_id,
@@ -367,6 +426,10 @@ def decide_large_cc_action(
         parameters.inflation,
         parameters.inflation_min,
         parameters.inflation_max,
+        protein_to_genome=protein_to_genome,
+        genome_count=genome_count,
+        genome_coverage_threshold=parameters.genome_coverage_threshold,
+        single_copy_threshold=parameters.single_copy_threshold,
     )
 
 
@@ -375,10 +438,12 @@ def decide_large_cc_action_from_file(
     cc_id: int,
     component: set[int],
     edge_path: Path,
+    protein_to_genome: list[int] | None = None,
+    genome_count: int = 0,
 ) -> tuple[CcMclDecision, str]:
     edges = read_mcl_abc(edge_path)
     try:
-        decision = decide_large_cc_action(parameters, cc_id, component, edges)
+        decision = decide_large_cc_action(parameters, cc_id, component, edges, protein_to_genome, genome_count)
         return decision, edge_signature(edges)
     finally:
         del edges
@@ -420,7 +485,18 @@ def run_one_adaptive_job(
 def write_adaptive_cc_metrics(path: Path, decisions: list[CcMclDecision]) -> None:
     write_tsv(
         path,
-        ["cc_id", "protein_count", "edge_count", "density", "modularity", "community_count", "inflation", "mcl_action"],
+        [
+            "cc_id",
+            "protein_count",
+            "edge_count",
+            "density",
+            "modularity",
+            "community_count",
+            "inflation",
+            "genome_coverage_fraction",
+            "single_copy_fraction",
+            "mcl_action",
+        ],
         (
             [
                 decision.cc_id,
@@ -430,6 +506,8 @@ def write_adaptive_cc_metrics(path: Path, decisions: list[CcMclDecision]) -> Non
                 f"{decision.modularity:.6g}",
                 decision.community_count,
                 f"{decision.inflation:.6g}",
+                f"{decision.genome_coverage_fraction:.6g}",
+                f"{decision.single_copy_fraction:.6g}",
                 decision.mcl_action,
             ]
             for decision in decisions
@@ -460,6 +538,7 @@ def write_metrics(
             "inflation_max": parameters.inflation_max,
             "cpus": parameters.cpus,
             "skip_small_cc_count": sum(1 for decision in decisions if decision.mcl_action == "skip_small_cc"),
+            "core_single_copy_override_cc_count": sum(1 for decision in decisions if decision.mcl_action == "core_single_copy_override"),
             "default_inflation_cc_count": sum(1 for decision in decisions if decision.mcl_action == "default_inflation"),
             "adaptive_inflation_cc_count": sum(1 for decision in decisions if decision.mcl_action == "adaptive_inflation"),
         },
@@ -487,6 +566,8 @@ def build_adaptive_job(
             "modularity_threshold": parameters.modularity_threshold,
             "inflation_min": parameters.inflation_min,
             "inflation_max": parameters.inflation_max,
+            "genome_coverage_threshold": parameters.genome_coverage_threshold,
+            "single_copy_threshold": parameters.single_copy_threshold,
         },
     )
 
@@ -508,6 +589,8 @@ def build_adaptive_job_from_signature(
             "modularity_threshold": parameters.modularity_threshold,
             "inflation_min": parameters.inflation_min,
             "inflation_max": parameters.inflation_max,
+            "genome_coverage_threshold": parameters.genome_coverage_threshold,
+            "single_copy_threshold": parameters.single_copy_threshold,
         },
     )
 

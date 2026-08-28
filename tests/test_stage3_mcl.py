@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from nwnet.core.io_utils import write_json
-from nwnet.mcl.adaptive import adaptive_inflation, decide_cc_action
+from nwnet.mcl.adaptive import adaptive_inflation, decide_cc_action, genome_coverage_metrics
 from nwnet.mcl.graph_io import MclEdge, read_clusters
 from nwnet.mcl.louvain import density, louvain_communities, modularity
 from nwnet.mcl.mcl_runner import run_mcl
@@ -56,6 +56,86 @@ class Stage3Tests(unittest.TestCase):
         self.assertEqual(decision.inflation, 1.2)
         self.assertEqual(decision.node_count, 2)
         self.assertFalse(hasattr(decision, "nodes"))
+
+    def test_genome_coverage_metrics_clean_single_copy(self) -> None:
+        # 8 genomes, each contributing exactly one protein -> full coverage, fully single-copy.
+        protein_to_genome = [0, 1, 2, 3, 4, 5, 6, 7]
+        coverage_fraction, single_copy_fraction = genome_coverage_metrics(
+            nodes={0, 1, 2, 3, 4, 5, 6, 7},
+            protein_to_genome=protein_to_genome,
+            genome_count=8,
+        )
+        self.assertEqual(coverage_fraction, 1.0)
+        self.assertEqual(single_copy_fraction, 1.0)
+
+    def test_genome_coverage_metrics_with_expansions(self) -> None:
+        # 8 genomes, 5 of which contribute 2 proteins each (paralog expansion).
+        protein_to_genome = [0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 6, 7]
+        coverage_fraction, single_copy_fraction = genome_coverage_metrics(
+            nodes=set(range(13)),
+            protein_to_genome=protein_to_genome,
+            genome_count=8,
+        )
+        self.assertEqual(coverage_fraction, 1.0)
+        self.assertAlmostEqual(single_copy_fraction, 3 / 8)
+
+    def test_genome_coverage_metrics_disabled_without_mapping(self) -> None:
+        coverage_fraction, single_copy_fraction = genome_coverage_metrics(
+            nodes={0, 1},
+            protein_to_genome=None,
+            genome_count=8,
+        )
+        self.assertEqual(coverage_fraction, 0.0)
+        self.assertEqual(single_copy_fraction, 0.0)
+
+    def test_decision_overrides_core_single_copy_cc_without_louvain(self) -> None:
+        # 10 proteins each from a distinct genome, all genomes covered, all single-copy:
+        # should be classified as a core single-copy family and bypass Louvain entirely,
+        # even though the CC is large enough to normally trigger adaptive analysis.
+        nodes = set(range(10))
+        protein_to_genome = list(range(10))
+        with patch("nwnet.mcl.adaptive.louvain_communities", side_effect=AssertionError("Louvain should not run")):
+            decision = decide_cc_action(
+                cc_id=0,
+                nodes=nodes,
+                edges=[MclEdge(i, (i + 1) % 10, 0.01) for i in range(10)],
+                min_cc_size=10,
+                modularity_threshold=0.3,
+                default_inflation=1.2,
+                inflation_min=1.2,
+                inflation_max=2.4,
+                protein_to_genome=protein_to_genome,
+                genome_count=10,
+                genome_coverage_threshold=0.9,
+                single_copy_threshold=0.9,
+            )
+        self.assertEqual(decision.mcl_action, "core_single_copy_override")
+        self.assertEqual(decision.inflation, 1.2)
+        self.assertEqual(decision.genome_coverage_fraction, 1.0)
+        self.assertEqual(decision.single_copy_fraction, 1.0)
+
+    def test_decision_falls_back_to_louvain_when_expansion_detected(self) -> None:
+        # Same size CC, but half the genomes contribute 2 copies: should not be overridden,
+        # and instead proceeds to the normal Louvain-based adaptive logic.
+        nodes = set(range(10))
+        protein_to_genome = [0, 0, 1, 1, 2, 2, 3, 3, 4, 4]
+        decision = decide_cc_action(
+            cc_id=0,
+            nodes=nodes,
+            edges=[MclEdge(i, (i + 1) % 10, 0.01) for i in range(10)],
+            min_cc_size=10,
+            modularity_threshold=0.3,
+            default_inflation=1.2,
+            inflation_min=1.2,
+            inflation_max=2.4,
+            protein_to_genome=protein_to_genome,
+            genome_count=5,
+            genome_coverage_threshold=0.9,
+            single_copy_threshold=0.9,
+        )
+        self.assertNotEqual(decision.mcl_action, "core_single_copy_override")
+        self.assertEqual(decision.genome_coverage_fraction, 1.0)
+        self.assertEqual(decision.single_copy_fraction, 0.0)
 
     def test_adaptive_pipeline_outputs_small_cc_clusters_without_external_mcl(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -194,6 +274,53 @@ class Stage3Tests(unittest.TestCase):
             self.assertEqual(summary["cluster_count"], 1)
             self.assertEqual(mocked_run.call_args.kwargs["threads"], 8)
             self.assertEqual(mocked_run.call_args.args[0], output_dir / "global" / "input_network.tsv")
+
+    def test_adaptive_pipeline_applies_core_single_copy_override_end_to_end(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            network = root / "optimized_network.tsv"
+            proteins_tsv = root / "proteins.tsv"
+            output_dir = root / "mcl"
+            # Two triangles weakly connected: on pure topology this would be split by
+            # Louvain (as in test_igraph_louvain_modularity_detects_two_blocks), but every
+            # protein here belongs to a distinct genome (6 genomes, all single-copy), so the
+            # genome coverage override should keep the whole CC as one cluster and never call
+            # Louvain at all.
+            network.write_text(
+                "source_protein_index\ttarget_protein_index\tfinal_weight\n"
+                "0\t1\t1.0\n"
+                "1\t2\t1.0\n"
+                "0\t2\t1.0\n"
+                "3\t4\t1.0\n"
+                "4\t5\t1.0\n"
+                "3\t5\t1.0\n"
+                "2\t3\t0.1\n",
+                encoding="utf-8",
+            )
+            proteins_tsv.write_text(
+                "protein_index\tprotein_id\tgenome_index\tgenome_id\tlocal_protein_id\n"
+                + "".join(f"{i}\tp{i}\t{i}\tg{i}\tORF_{i}\n" for i in range(6)),
+                encoding="utf-8",
+            )
+
+            with patch("nwnet.mcl.pipeline.run_mcl_from_abc", return_value=[[0, 1, 2, 3, 4, 5]]):
+                with patch("nwnet.mcl.adaptive.louvain_communities", side_effect=AssertionError("Louvain should not run")):
+                    summary = run_pipeline(
+                        MclParameters(
+                            input_network=network,
+                            output_dir=output_dir,
+                            mcl_mode="adaptive",
+                            min_cc_size_for_adaptive_mcl=6,
+                            proteins_tsv=proteins_tsv,
+                        )
+                    )
+
+            self.assertEqual(summary["cluster_count"], 1)
+            self.assertEqual(summary["core_single_copy_override_cc_count"], 1)
+            clusters = read_clusters(output_dir / "adaptive" / "clusters.tsv")
+            self.assertEqual(clusters, [[0, 1, 2, 3, 4, 5]])
+            metrics_text = (output_dir / "metrics" / "adaptive_cc_metrics.tsv").read_text(encoding="utf-8")
+            self.assertIn("core_single_copy_override", metrics_text)
 
     def test_adaptive_pipeline_streams_components_without_loading_all_edges(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

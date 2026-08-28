@@ -843,6 +843,33 @@ I_base = I_max - (I_max - I_min) * sqrt(density)
 低密度子图 -> inflation 接近 1.5，加强切分
 ```
 
+### 9.3.1 核心单拷贝家族的基因组覆盖度前置判断
+
+在 Louvain 模块度分析之前，程序会先利用 `output/intermediates/mappings/proteins.tsv` 中的 `protein_index -> genome_index` 映射，统计每个大 CC 的基因组覆盖情况：
+
+```text
+genome_coverage_fraction = CC 内出现过的基因组数 / 基因组总数
+single_copy_fraction     = CC 内恰好 1 份拷贝的基因组数 / CC 内出现过的基因组数
+```
+
+如果：
+
+```text
+genome_coverage_fraction >= --genome-coverage-threshold
+single_copy_fraction     >= --single-copy-threshold
+```
+
+则判定该 CC 是天然的核心单拷贝直系同源家族，直接使用默认 inflation（`--inflation`），**跳过 Louvain 模块度分析**，避免大而稀疏的核心家族被拓扑指标（密度/模块度）误判为需要强力拆分。该前置判断只影响 inflation 的选择方式，最终仍会用选定的 inflation 调用一次 MCL。
+
+默认阈值：
+
+```text
+--genome-coverage-threshold 0.9
+--single-copy-threshold 0.9
+```
+
+若某个 CC 内相当一部分基因组贡献了 2 份及以上拷贝（提示存在真实的谱系内基因复制），`single_copy_fraction` 会明显低于阈值，不会触发该前置判断，会正常进入 Louvain / 自适应 inflation 流程。若不提供基因组映射（`proteins_tsv` 未配置或文件不存在），该前置判断自动禁用，行为退化为纯拓扑判断。
+
 ### 9.4 Adaptive MCL 输出
 
 ```text
@@ -878,6 +905,8 @@ density
 modularity
 community_count
 inflation
+genome_coverage_fraction
+single_copy_fraction
 mcl_action
 ```
 
@@ -885,9 +914,12 @@ mcl_action
 
 ```text
 skip_small_cc
+core_single_copy_override
 default_inflation
 adaptive_inflation
 ```
+
+其中 `core_single_copy_override` 表示该 CC 命中了 9.3.1 节描述的基因组覆盖度前置判断。
 
 ## 十、Stage 4：Orthogroup 结果输出
 
@@ -1109,6 +1141,8 @@ proteinA<TAB>proteinB
 --modularity-threshold             默认 0.3
 --inflation-min                    默认 1.2
 --inflation-max                    默认 1.5
+--genome-coverage-threshold        默认 0.9
+--single-copy-threshold            默认 0.9
 ```
 
 ### 11.6 结果导出参数
