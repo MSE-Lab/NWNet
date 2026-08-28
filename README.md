@@ -833,14 +833,14 @@ I_base = I_max - (I_max - I_min) * sqrt(density)
 
 ```text
 --inflation-min 1.2
---inflation-max 2.4
+--inflation-max 1.5
 ```
 
 含义：
 
 ```text
 高密度子图 -> inflation 接近 1.2，避免过度切分
-低密度子图 -> inflation 接近 2.4，加强切分
+低密度子图 -> inflation 接近 1.5，加强切分
 ```
 
 ### 9.4 Adaptive MCL 输出
@@ -1108,7 +1108,7 @@ proteinA<TAB>proteinB
 --min-cc-size-for-adaptive-mcl     默认 10
 --modularity-threshold             默认 0.3
 --inflation-min                    默认 1.2
---inflation-max                    默认 2.4
+--inflation-max                    默认 1.5
 ```
 
 ### 11.6 结果导出参数

@@ -56,7 +56,7 @@ class MclParameters:
     min_cc_size_for_adaptive_mcl: int = 10
     modularity_threshold: float = 0.3
     inflation_min: float = 1.2
-    inflation_max: float = 2.4
+    inflation_max: float = 1.5
     cpus: int = 1
     force: bool = False
 
@@ -98,7 +98,7 @@ class PipelineParameters:
     min_cc_size_for_adaptive_mcl: int = 10
     modularity_threshold: float = 0.3
     inflation_min: float = 1.2
-    inflation_max: float = 2.4
+    inflation_max: float = 1.5
     benchmark_export: str = "none"
     keep_intermediates: bool = True
     clean_intermediates: bool = False
@@ -141,7 +141,7 @@ def add_pipeline_arguments(subparsers: argparse._SubParsersAction[argparse.Argum
     run.add_argument("--min-cc-size-for-adaptive-mcl", default=10, type=int, help="Adaptive MCL skips CCs smaller than this and outputs them as one cluster. Default: 10.")
     run.add_argument("--modularity-threshold", default=0.3, type=float, help="Louvain modularity threshold for adaptive inflation. Default: 0.3.")
     run.add_argument("--inflation-min", default=1.2, type=float, help="Minimum adaptive inflation. Default: 1.2.")
-    run.add_argument("--inflation-max", default=2.4, type=float, help="Maximum adaptive inflation. Default: 2.4.")
+    run.add_argument("--inflation-max", default=1.5, type=float, help="Maximum adaptive inflation. Default: 1.5.")
     run.add_argument("--benchmark-export", default="none", choices=["none", "pairwise"], help="Optional benchmark export format. Default: none.")
     run.add_argument(
         "--keep-intermediates",
