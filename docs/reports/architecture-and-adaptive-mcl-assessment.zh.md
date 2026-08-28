@@ -185,3 +185,68 @@ copy_count 分布明显有 >1 的比例（多拷贝扩张明显） -> 用密度/
 4. 长期可考虑引入 BUSCO 等基准做阈值自动校准（3.6 节）。
 
 以上改动均不需要引入建树，仍停留在图聚类层面，符合 NWNet"只做 orthogroup、不做精确 orthology"的定位。本章内容为讨论记录，后续可在此基础上继续细化并进入实现阶段。
+
+## 四、落地实现与实测验证
+
+本章记录第三章讨论内容中已经落地实现、并在真实数据集（64 株 *E. coli* 基因组，307,397 条蛋白序列）上完成验证的两项改进，包括具体代码改动、实测数据对比与结论。
+
+### 4.1 改进一：收窄 `inflation_max` 默认值（对应 3.3 节）
+
+**改动内容**：将 `inflation_max` 默认值从 2.4 下调为 1.5，涉及 `nwnet/parameters.py` 中 `MclParameters`/`PipelineParameters` 的 dataclass 默认值、CLI `--inflation-max` 参数的 `default` 与帮助文本，以及 README 中的相关说明。
+
+**实测对比**（64 株 *E. coli*，`inflation_min=1.2` 不变）：
+
+| 指标 | `inflation_max=2.4`（原默认） | `inflation_max=1.5`（新默认） | 变化 |
+|---|---|---|---|
+| MCL 簇/Orthogroup 数 | 15,108 / 15,089 | 9,072 / 9,072 | 减少约 40% |
+| Core（≥99%覆盖） | 440 | 2,479 | 提升约 5.6 倍 |
+| SoftCore（95~99%） | 17 | 331 | 提升约 19 倍 |
+| 严格全基因组单拷贝 OG | 5 | 1,964 | 提升近 400 倍 |
+| Unassigned genes | 9,178 | 9,159 | 基本不变（符合预期，inflation 只影响簇内切分） |
+
+**关键证据**：此前重点标记的三个"巨型低密度高模块度"CC（4351/2112/1296 蛋白，密度<0.02、模块度>0.9）的最终 inflation 从 2.32/2.29/2.25 降到 1.48/1.47/1.46，非常接近下限，直接印证了这批 CC 此前被过度拆分的根因判断。这次单一参数调整验证了 3.3 节的判断是准确的：大部分"过碎"问题确实是少数几个大型、低密度、高模块度的核心家族 CC 被推到过高 inflation 造成的，收窄上限后 Core/单拷贝比例大幅回升，是一次性价比很高的参数修正。
+
+### 4.2 改进二：引入基因组覆盖度/单拷贝前置判断（对应 3.7 节方案的具体落地）
+
+**改动内容**：在 `decide_cc_action`（`nwnet/mcl/adaptive.py`）做 Louvain 拓扑判断之前，新增一个前置分支，用 CC 内蛋白的基因组覆盖情况做判断：
+
+- 新增 `genome_coverage_metrics(nodes, protein_to_genome, genome_count)` 计算两个指标：
+  - `genome_coverage_fraction`：该 CC 覆盖的基因组比例；
+  - `single_copy_fraction`：在已覆盖的基因组中，恰好只贡献 1 条序列（单拷贝）的比例。
+- 若 `genome_coverage_fraction >= genome_coverage_threshold`（默认 0.9）且 `single_copy_fraction >= single_copy_threshold`（默认 0.9），直接判定为 `core_single_copy_override`，跳过 Louvain 计算，使用默认 inflation（保守、不拆分）。
+- `protein_index -> genome_index` 映射复用 Stage1 已生成的 `intermediates/mappings/proteins.tsv`，新增 `load_protein_to_genome()` 加载为紧凑数组（`nwnet/mcl/pipeline.py`），内存开销可忽略（约 30 万蛋白 1.2MB）；若映射文件缺失则优雅降级为纯拓扑判断，向后兼容。
+- 新增 CLI 参数 `--genome-coverage-threshold`（默认 0.9）、`--single-copy-threshold`（默认 0.9），`adaptive_cc_metrics.tsv` 新增 `genome_coverage_fraction`、`single_copy_fraction` 两列及 `core_single_copy_override` 枚举值，便于审计。
+- 新增 6 个单元/集成测试覆盖干净单拷贝、扩张两种场景的指标计算，以及决策函数命中/不命中前置分支的行为（含验证 Louvain 未被调用）。全量测试套件 68 项全部通过。
+
+**实测对比（在 `inflation_max=1.5` 基线上叠加该机制）**：
+
+| 指标 | `inflation_max=1.5`（无覆盖度机制） | `inflation_max=1.5` + 覆盖度机制 | 变化 |
+|---|---|---|---|
+| Cluster/OG 数 | 9,072 | 9,068 | 基本持平 |
+| Core | 2,479 | 2,480 | +1 |
+| 严格单拷贝 OG | 1,964 | 1,965 | +1 |
+| `core_single_copy_override` 命中 CC 数 | — | 2,287 | 新增 |
+| `adaptive_inflation` CC 数 | 3,831 | 1,543 | -2,288 |
+
+- 命中前置分支的 2,287 个 CC 规模高度集中在 58~70 个蛋白（中位数恰好等于基因组数 64），累计覆盖约 14.6 万蛋白（占网络总节点的 49%），说明机制精准命中了"每个基因组贡献 1 条序列、覆盖全部基因组"的典型核心单拷贝家族，且成功让这批 CC 跳过了 Louvain 计算，是明显的效率提升。
+- 此前被怀疑"可能是多个单拷贝家族被误连通"的三个巨型 CC（4351/2112/1296 蛋白），新指标显示其 `genome_coverage_fraction=1.0` 但 `single_copy_fraction=0`（没有一个基因组只贡献 1 条序列），说明它们并非误连通的单拷贝家族，而是**真实存在广泛旁系同源扩张**的家族，机制正确地未对其触发前置覆盖，仍交由 Louvain/adaptive inflation 处理，验证了"用 `single_copy_fraction` 而非单纯覆盖率过滤误伤"这一设计取舍的准确性。
+- 由于 `inflation_max` 已经收紧到 1.5（非常接近默认 inflation 1.2），该机制在此基线上带来的数字提升有限（+1 Core、+1 单拷贝），主要价值体现在计算效率（省去近一半节点的 Louvain 计算）和逻辑正确性加固上。
+
+**补充实验：在放宽 `inflation_max=2.4` 的情况下叠加覆盖度机制**，用于剥离两个机制各自的独立贡献：
+
+| 组合 | Core | SoftCore | 严格单拷贝OG | Cluster数 |
+|---|---|---|---|---|
+| `inflation_max=2.4`，无覆盖度机制 | 440 | 17 | 5 | 15,108 |
+| `inflation_max=1.5`，无覆盖度机制 | 2,479 | 331 | 1,964 | 9,072 |
+| `inflation_max=1.5` + 覆盖度机制 | 2,480 | 331 | 1,965 | 9,068 |
+| `inflation_max=2.4` + 覆盖度机制 | 2,363 | 293 | 1,874 | 12,758 |
+
+- **覆盖度机制单独就有巨大价值，不依赖 `inflation_max` 收紧**：对比两组 `inflation_max=2.4` 的结果，加入覆盖度机制后 Core 从 440 提升到 2,363（约 5.4 倍），严格单拷贝 OG 从 5 提升到 1,874（约 375 倍）。这证明"基因组覆盖度/单拷贝模式"这一图拓扑之外的独立证据，确实可以在不改动全局 inflation 参数的情况下，独立保护住约一半网络节点对应的核心单拷贝家族。
+- **但仍不如 `1.5+覆盖度` 组合**：`inflation_max=2.4` 下，未被覆盖度机制保护的"真实扩张家族"CC（如前述三个巨型 CC）会被赋予接近 2.3 的高 inflation，导致 Cluster 数暴增至 12,758（比 1.5 基线多出约 3,700 个簇），且这批被过细拆分的簇因覆盖率下降，反而拉低了 Core/SoftCore 计数（比 1.5+覆盖度组合更低）。
+- **结论**：`inflation_max` 收紧和覆盖度前置判断是互补关系而非替代关系——前者限制"真实扩张家族"被切得过碎，后者独立识别并保护"干净的核心单拷贝家族"。当前默认组合（`inflation_max=1.5` + 覆盖度机制）是目前实测最优配置，建议维持。
+
+### 4.3 后续可继续验证的方向
+
+- 3.7.2 节提到的 shell 层（附属基因家族）碎片化问题，本轮改动主要针对 core 层的过拆问题，尚未直接触及，size≤3 的碎片簇占比在多轮实验中基本保持在 23~30%，是下一个值得优先验证的方向。
+- 可对三个"确认存在真实扩张"的核心 CC（4351/2112/1296 蛋白）做单独的 inflation 敏感性扫描（1.2~2.4 之间取值），观察子簇覆盖率/拷贝数分布随 inflation 的变化曲线，为这类 CC 找到比全局 `inflation_max` 更精细的处理方式。
+- 3.2 节"硬性规模阈值解耦"、3.4 节"拆分后回验"、3.6 节"BUSCO 基准校准"仍停留在讨论阶段，尚未实现和验证。
