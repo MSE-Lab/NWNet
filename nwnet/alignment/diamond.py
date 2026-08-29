@@ -64,6 +64,7 @@ class DiamondBackend(SearchBackend):
                 str(threads),
                 "--evalue",
                 str(evalue),
+                "--more-sensitive",
                 "--out",
                 str(raw_hits),
                 "--outfmt",
