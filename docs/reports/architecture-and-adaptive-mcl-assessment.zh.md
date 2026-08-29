@@ -601,3 +601,44 @@ NWNet 权重呈连续弥散分布（p25~p75跨度约0.3，无明显分段）；O
 
 - 小世界网络采样（`--k` 近似）是 NWNet Unassigned 偏高的一个**已被量化证实的主要贡献因素**，独立贡献了约三分之二的差距，且和边权重优化是两个相互独立、可叠加的改进方向：前者影响"蛋白能否进入网络"，后者影响"进入网络后能否被正确聚类"。
 - 但即便切换为全对全比对，仍与 OrthoFinder 存在约 2 倍差距（1.3% vs 0.67%），说明小世界采样并非 Unassigned 差距的唯一来源，剩余部分仍需按 9.3/11.2 节的方向继续排查上游构图/过滤细节。
+
+## 十二、`GBR+bitscore` 组合 `--k=63`（全对全）实验：定位剩余 Unassigned 差距的根因——GBR 过滤器的"无 RBH 即清零"设计
+
+11.4 节量化了纯 `--k` 采样对 Unassigned 差距的贡献（约66%），但当时的对照实验（`test_ecoli_GBR` vs `test_ecoli_GBR_k63`）尚未叠加 `bitscore` 权重方案。本章基于新补充的 `test_ecoli_GBR_bitscore_k63`（在当前最优组合 `GBR+bitscore` 基础上将 `--k` 提升到 63，实现全对全比较）与 `orthofinder_wd` 做直接对比，定位了剩余差距的具体代码根因。
+
+### 12.1 三方数据对比
+
+| 配置 | Unassigned genes | OG 数量 | Core |
+|---|---|---|---|
+| `test_ecoli_GBR_bitscore`（默认 `--k`，小世界近似） | 8,174（2.66%） | 8,564 | 2,506 |
+| `test_ecoli_GBR_bitscore_k63`（全对全） | **4,198（1.37%）** | 7,946 | 2,575 |
+| OrthoFinder2（默认全对全） | **2,060（0.67%）** | 8,351 | — |
+
+- 全对全比对（`--k=63`）使 `GBR+bitscore` 组合的 Unassigned 数量几乎减半（8,174→4,198，-48.6%），与 11.4 节纯 GBR 场景下的规律（-49.2%）高度一致，说明"小世界采样贡献约一半差距"这一结论对 `bitscore` 权重方案同样成立、可复现。
+- 但全对全之后仍与 OrthoFinder2 相差约 **2 倍**（1.37% vs 0.67%），与 11.5 节结论一致，证实差距的另一部分确实来自"全对全比对之外的上游构图/过滤细节"，而不是采样策略本身。
+
+### 12.2 根因定位：GBR 过滤器对"无 RBH 蛋白"直接清零全部边
+
+对 `test_ecoli_GBR_bitscore_k63` 的 `UnassignedGenes.txt` 抽样 2,000 个基因，映射到 `intermediates/mappings/proteins.tsv` 的 `protein_index` 后，检查其在 `intermediates/initial_network/initial_protein_network.tsv`（GBR过滤后的最终网络）中是否存在任何边：
+
+- **仅 283/2,000（14.2%）** 在过滤后的网络中还保留至少一条边（但未被 MCL/Louvain 划入任何簇，属于聚类阶段的独立问题）；
+- **其余 1,717/2,000（85.8%）在过滤后网络中完全没有边**——即便这是全对全比对（`--k=63`），这些蛋白也在 Stage1/Stage2 阶段就被彻底孤立。
+
+进一步用具体样例（如 `GCA_000005845.2|ORF_00322`）核查 `intermediates/alignments/*/raw_hits.tsv`（GBR过滤前的原始比对结果）发现：该蛋白**确实存在有效原始比对命中**（如与 `GCA_000008865.2|ORF_00361` 的比对：identity=100%, evalue=1.12e-15, bitscore=64.3），并非因为缺乏同源信号——它是被 `filter_gbr`／`filter_gbr_from_file_iter`（`nwnet/network_optimization/base_filters.py:208-256, 263-` 附近）**主动过滤掉**的。
+
+代码逻辑复核（`base_filters.py`）：
+1. 对每个查询蛋白 `source`，先找出所有"双向互为最佳命中"（RBH）确认过的边，取其中**权重最小值**作为该蛋白的过滤阈值 `threshold_by_query[source]`；
+2. **若该蛋白与任何基因组都从未形成过 RBH（`threshold_by_query.get(source)` 为 `None`）**，阈值会回退为 `best_outgoing.get(source, 0.0) + epsilon`——即"比自己最高权重还高一点点"，这个阈值**必然大于该蛋白任何一条边的权重**；
+3. 最终判断 `edge.weight >= threshold` 时，第2步的回退逻辑导致该蛋白的**所有边无一例外全部被剔除**，即使它拥有大量强同源信号（只是恰好没有和任何基因组形成严格的双向唯一最佳互惠命中）。
+
+也就是说，**GBR 当前实现里"无 RBH"和"零边（视为孤儿基因）"被等价对待**，这是一种比 RBH 更严格的策略（普通 `filter_rbh`/`filter_rbh_from_file_iter` 只丢弹该蛋白与非RBH对象之间的边，不会牵连它与其余基因组的正常边；而 GBR 的回退分支会牵连该蛋白与**所有**基因组的边）。
+
+### 12.3 与 OrthoFinder2 策略的对比
+
+OrthoFinder2 默认使用全对全 DIAMOND 比对 + 归一化 bit-score 构图，其 MCL 输入图并不要求"蛋白必须先形成 RBH 才能保留任意一条边"——只要通过 e-value（默认 1e-3）等基础过滤，非严格互惠的相似性边也可以进入图并参与聚类，因此更容易在缺少完美互惠命中的边缘基因/近期重复基因上避免"整体孤立"的情况。这与第十章"OrthoFinder 保留的边数是 NWNet 同一蛋白集合的约3倍"的发现相互印证：GBR 的"无RBH则清零"分支正是边数偏少、部分蛋白提前失去全部边的具体机制来源之一。
+
+### 12.4 结论与后续方向
+
+- 剩余约2倍的 Unassigned 差距（1.37% vs 0.67%），主要根因已定位到 `filter_gbr`/`filter_gbr_from_file_iter` 中"蛋白无 RBH 时阈值回退为 `best_outgoing+epsilon`、导致其全部边被清零"这一具体分支，而非笼统的"上游过滤细节"。
+- 建议后续验证方向（尚未实施）：将该回退分支改为更宽松的策略，例如退化为对该蛋白保留其**非RBH场景下权重最高的若干条边**（类似普通cutoff/topN过滤），而非直接清零，再重跑 `test_ecoli_GBR_bitscore_k63` 观察 Unassigned 是否进一步下降、并需同步检查是否会引入新的错误合并（false positive）风险。
+- 同时 12.1 节中 283/2,000 抽样蛋白"过滤后仍有边但未被聚类分配"的现象提示：即便修复了 GBR 的清零问题，也可能仍有一部分差距来自 MCL/adaptive 聚类阶段对弱连接节点的处理方式，需要在GBR修复后重新评估该比例是否显著下降。
