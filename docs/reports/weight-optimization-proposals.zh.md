@@ -133,4 +133,17 @@ robust_z = (weight - median) / (1.4826 * MAD)
     | 总运行时间 | 约 12m | 12m 29s | 基本持平 |
   - **结论：方案二（基于排名的 RRF 权重）在真实数据集上效果为负，不建议采纳。** 推测原因：RRF 分数只反映"同一蛋白内部的相对名次"，丢弃了原始 bit-score 的绝对区分度信息——当某蛋白同时有大量弱相似边和强同源边时，排名靠前的弱边也会获得与真实同源边相近的高 `combined_score`（因为 `1/(k+rank)` 在 rank 较小时对绝对分数差异不敏感），这反而稀释了原本 bit-score 中"信号-噪声"的区分，导致更多蛋白因权重失真无法通过 GBR 阈值形成有效簇（Unassigned 大幅上升），同时部分本应聚合的 Core 同源边因排名冲突被拆散（Core、严格单拷贝 OG 双双下降）。
   - 该方案默认参数（k=60）下未观察到任何指标改善，暂不建议进一步调参验证，也不建议与方案三/四叠加使用。
-- 方案一**仍尚未开始代码实现或实验验证**。后续可评估方案一（混合模型），以及各已实现方案之间、与 `--k=63` 全对全比对的叠加效果，并将结果补充记录到本文档或 `architecture-and-adaptive-mcl-assessment.zh.md` 中。
+- **方案一已在独立分支 `mixture_model`（基于 `master`，含方案三/四代码）实现，并已在真实 `test_ecoli` 数据集上完成对照实验，结果为好坏参半（喜忧参半）**：新增 `--weighting mixture` 选项。在 `nwnet/alignment/hits.py` 中新增 `apply_mixture_model_weighting`：按 `query_protein_index` 对该蛋白的全部出边分组，对每组的 `log(bitscore)` 用纯 Python 实现的 EM 算法拟合一个双组分高斯混合模型（`_fit_two_component_lognormal_em`，最多迭代 100 次，对数似然收敛容差 1e-6，方差下限 1e-3 防止退化解），取均值较大的组分为"信号"，输出每条边属于信号组分的**后验概率**作为新权重；单条边数量不足 5 条（`_MIXTURE_MIN_SAMPLES`）或分布退化（无法分成两个不同中心）时回退为 `weight=1.0`（视为唯一可用证据）。由于该权重依赖同一查询蛋白跨多个基因组对任务的全部出边，`nwnet/initial_network/pipeline.py` 中的 `run_pipeline` 新增分支：当 `weighting="mixture"` 时先用 `merge_completed_hits` 合并全部已完成比对任务的命中到内存，整体重打分后再用 `write_initial_network` 写出（其余权重策略仍保持原有的流式写出 `write_initial_network_from_completed_hits`，不受影响，与之前方案二的实现模式一致）。新增单元测试 `test_apply_mixture_model_weighting_separates_signal_from_noise`（验证合成的双峰 bitscore 分布能被正确分离为高/低后验概率两组）、`test_apply_mixture_model_weighting_falls_back_for_small_groups`（验证单条边回退为1.0）、`test_initial_network_pipeline_supports_mixture_weighting`（验证 pipeline 集成），`tests/test_stage1_initial_network.py` 全部通过（其余用例不受影响）。
+  - **对照实验（`--network-method GBR`，k=16，其余参数保持默认，与 `test_ecoli_GBR_bitscore` 基线完全对齐，仅将 `--weighting bitscore` 替换为 `--weighting mixture`）**：
+    | 指标 | bitscore 基线 | mixture（方案一） | 变化 |
+    | --- | --- | --- | --- |
+    | Unassigned genes | 8,174 | 7,718 | **-5.6%（改善）** |
+    | Core OG | 2,506 | 2,411 | **-3.8%（恶化）** |
+    | SoftCore OG | 345 | 435 | **+26.1%** |
+    | Shell OG | 1,706 | 1,993 | **+16.8%** |
+    | Cloud OG | 4,007 | 4,048 | +1.0% |
+    | Orthogroups 总数 | 8,564 | 8,887 | +3.8% |
+    | 严格单拷贝 OG | 1,977 | 1,895 | **-4.1%（恶化）** |
+    | Stage 1（含比对）耗时 | 8m 15s | 9m 56s | 基本持平 |
+  - **结论：方案一（EM双组分混合模型后验概率权重）效果好坏参半，尚不能判定为整体改善，暂不建议直接替代 bitscore 作为默认权重。** Unassigned genes 明显下降（-5.6%），说明混合模型对"孤立蛋白"确实提供了比纯 bitscore 更有效的信号，能把更多此前因权重不够而被判为噪声的边保留下来、纳入某个 OG；但同时 Core OG 与严格单拷贝 OG 均出现下降，且 SoftCore/Shell 大幅上升，说明有相当一部分原本应完整覆盖所有基因组（Core，>=99%覆盖度）的直系同源家族，在使用后验概率重新加权后覆盖度下降、跌入 SoftCore/Shell 区间——推测原因是后验概率是一个"挤压"到 [0,1] 区间的相对指标，对于某些进化距离较远、bitscore 分布本身单峰或双峰不够分离的基因组对，EM 拟合出的"信号"组分后验概率会显著低于其真实同源边应有的强度（尤其当该查询蛋白同时具有许多中等强度的真实旁系/直系同源边时，会被并入"噪声"组分），导致这些原本能通过 GBR 阈值的边权重降低、被判定为弱边，进而拆散了部分本应完整的 Core 家族。
+  - **后续建议**：若要进一步验证方案一价值，可尝试（a）仅用后验概率作为 GBR 过滤的"是否保留边"依据（二元判断），而权重仍使用原始 bitscore；或（b）用后验概率对 bitscore 做惩罚性缩放（如 `weight = bitscore * posterior_signal` 而非直接用 `posterior_signal` 本身），保留原始分数的绝对区分度，避免完全丢弃 bitscore 的量级信息（该问题与方案二失败的原因类似：丢弃原始分数的绝对值容易破坏 Core 家族的完整性）。这两种改良方向尚未实现和验证。EM 拟合在 307,397 蛋白 / 921 万条边规模下性能可接受（Stage 1 整体耗时与 bitscore 基线基本持平）。
