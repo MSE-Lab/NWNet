@@ -119,4 +119,18 @@ robust_z = (weight - median) / (1.4826 * MAD)
 
 - **方案四已实现并通过真实数据集验证（详见 `architecture-and-adaptive-mcl-assessment.zh.md` 第十五章）**：在 `nwnet/network_optimization/base_filters.py` 的 `filter_gbr`/`filter_gbr_from_file_iter` 中，将"无RBH即清零"回退分支替换为中位数/MAD鲁棒阈值。真实 `test_ecoli` 数据集（k=16, bitscore, GBR）对比结果：Unassigned -15.6%（8,174→6,897），Core +59、SoftCore +21、Shell +69 同步提升，严格单拷贝OG仅轻微下降1.1%（-22），运行时间基本无变化（+11s）。已新增单元测试 `test_gbr_retains_edges_for_query_without_rbh_using_robust_mad_threshold`，`tests/test_stage2_network_optimization.py` 全部通过。**建议采纳为默认策略**。
 - **方案三已实现并通过真实数据集验证（详见 `architecture-and-adaptive-mcl-assessment.zh.md` 第十六章）**：在 `nwnet/network_optimization/graph_utils.py` 的 `_jaccard_update_edge_indexes` 中为度=1的叶子节点新增2跳邻居回退（`_build_two_hop_fallback_adjacency`），非叶子节点行为不变。真实数据集对比（在方案四基础上叠加）显示：Unassigned/Core/SoftCore不变（符合预期，Jaccard作用于GBR过滤之后），OG总数+76（8,741→8,817），叶子节点"落入接近Core规模大簇"的风险案例从111个(2.06%)降至95个(1.77%)，相对降低14.4%，落入小家族比例从77.6%升至79.0%，运行时间基本无变化。**建议采纳为默认策略**。
-- 方案一、二**仍尚未开始代码实现或实验验证**。后续可评估方案一（混合模型）与方案二（排名融合），以及方案三/四与 `--k=63` 全对全比对的叠加效果，并将结果补充记录到本文档或 `architecture-and-adaptive-mcl-assessment.zh.md` 中。
+- **方案二已在独立分支 `rank_based_weight`（基于 `master`，不含方案三/四代码）实现，并已在真实 `test_ecoli` 数据集上完成对照实验，结果为负面**：新增 `--weighting rank` 选项，在 `nwnet/alignment/hits.py` 中新增 `apply_rank_based_weighting`，对每个查询蛋白按 bitscore 对其在目标基因组内的所有出边排名（`rank_forward`），并结合反向命中的排名（`rank_reverse`，若存在）计算 `combined_score = 1/(k+rank_forward) + 1/(k+rank_reverse)`（k 默认 60），无反向命中时退化为仅使用前向项；`nwnet/initial_network/pipeline.py` 中新增分支：当 `weighting="rank"` 时先合并全部已完成比对任务的命中到内存，整体重打分后再写出 `initial_protein_network.tsv`（其余权重策略仍保持原有的流式写出，不受影响）。新增单元测试 `test_apply_rank_based_weighting_uses_reciprocal_rank_fusion`、`test_initial_network_pipeline_supports_rank_weighting`，`tests/` 全部 70 项测试通过。
+  - **对照实验（`--network-method GBR`，k=16，其余参数保持默认，与 `test_ecoli_GBR_bitscore` 基线完全对齐，仅将 `--weighting bitscore` 替换为 `--weighting rank`，k_smoothing 使用代码默认值 60）**：
+    | 指标 | bitscore 基线 | rank（方案二） | 变化 |
+    | --- | --- | --- | --- |
+    | Unassigned genes | 8,174 | 11,787 | **+44.2%（大幅恶化）** |
+    | Core OG | 2,506 | 2,404 | **-4.1%（恶化）** |
+    | SoftCore OG | 345 | 345 | 0.0% |
+    | Shell OG | 1,706 | 1,712 | +0.4% |
+    | Cloud OG | 4,007 | 4,074 | +1.7% |
+    | Orthogroups 总数 | 8,564 | 8,535 | -0.3% |
+    | 严格单拷贝 OG | 1,977 | 1,940 | **-1.9%（恶化）** |
+    | 总运行时间 | 约 12m | 12m 29s | 基本持平 |
+  - **结论：方案二（基于排名的 RRF 权重）在真实数据集上效果为负，不建议采纳。** 推测原因：RRF 分数只反映"同一蛋白内部的相对名次"，丢弃了原始 bit-score 的绝对区分度信息——当某蛋白同时有大量弱相似边和强同源边时，排名靠前的弱边也会获得与真实同源边相近的高 `combined_score`（因为 `1/(k+rank)` 在 rank 较小时对绝对分数差异不敏感），这反而稀释了原本 bit-score 中"信号-噪声"的区分，导致更多蛋白因权重失真无法通过 GBR 阈值形成有效簇（Unassigned 大幅上升），同时部分本应聚合的 Core 同源边因排名冲突被拆散（Core、严格单拷贝 OG 双双下降）。
+  - 该方案默认参数（k=60）下未观察到任何指标改善，暂不建议进一步调参验证，也不建议与方案三/四叠加使用。
+- 方案一**仍尚未开始代码实现或实验验证**。后续可评估方案一（混合模型），以及各已实现方案之间、与 `--k=63` 全对全比对的叠加效果，并将结果补充记录到本文档或 `architecture-and-adaptive-mcl-assessment.zh.md` 中。
