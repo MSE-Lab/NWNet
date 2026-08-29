@@ -642,3 +642,32 @@ OrthoFinder2 默认使用全对全 DIAMOND 比对 + 归一化 bit-score 构图�
 - 剩余约2倍的 Unassigned 差距（1.37% vs 0.67%），主要根因已定位到 `filter_gbr`/`filter_gbr_from_file_iter` 中"蛋白无 RBH 时阈值回退为 `best_outgoing+epsilon`、导致其全部边被清零"这一具体分支，而非笼统的"上游过滤细节"。
 - 建议后续验证方向（尚未实施）：将该回退分支改为更宽松的策略，例如退化为对该蛋白保留其**非RBH场景下权重最高的若干条边**（类似普通cutoff/topN过滤），而非直接清零，再重跑 `test_ecoli_GBR_bitscore_k63` 观察 Unassigned 是否进一步下降、并需同步检查是否会引入新的错误合并（false positive）风险。
 - 同时 12.1 节中 283/2,000 抽样蛋白"过滤后仍有边但未被聚类分配"的现象提示：即便修复了 GBR 的清零问题，也可能仍有一部分差距来自 MCL/adaptive 聚类阶段对弱连接节点的处理方式，需要在GBR修复后重新评估该比例是否显著下降。
+
+## 十三、"全对全"名同实异：NWNet 与 OrthoFinder2 的 DIAMOND 比对参数差异，解释了速度差与部分 Unassigned 差距
+
+用户观察到一个反直觉现象：NWNet 切换到 `--k=63` 全对全比较后，总运行时间（36分55秒）仍明显快于 OrthoFinder2（1小时47分53秒，约 **2.9倍**），进而追问"两者的全对全比较是否本质不同"。通过直接核查两者的比对任务数量与实际调用的 DIAMOND 命令参数（本机装有可用的 OrthoFinder2 conda 环境，读取了其真实 `scripts_of/config.json`），得到了确定性答案：**两者在"比多少对基因组"这一层是等价的，但在"每次比对用多敏感/多严格的参数"这一层存在系统性差异**，这正是速度差与残余 Unassigned 差距的共同根源。
+
+### 13.1 比对任务数量层面：两者确实等价
+
+- `test_ecoli_GBR_bitscore_k63/intermediates/alignments/` 下共有 4,032 个有序基因组对目录（64×63，覆盖全部 `i≠j` 有序对），与 OrthoFinder2 默认策略（对每个有序对独立跑一次 `diamond blastp`）在"比对哪些基因组对"这一层完全一致——即 `--k=63` 确实让 NWNet 实现了名义上的全对全比对，这一点之前的分析没有问题。
+
+### 13.2 关键差异一：DIAMOND 敏感度模式不同
+
+直接读取本机 OrthoFinder2（v2.5.5）conda 环境的 `scripts_of/config.json`，确认其默认 `diamond` 预设的真实搜索命令为：
+
+```
+diamond blastp --ignore-warnings -d DATABASE -q INPUT -o OUTPUT --more-sensitive -p 1 --quiet -e 0.001 --compress 1
+```
+
+而 NWNet（`nwnet/alignment/diamond.py:53-80`）调用 DIAMOND 时**未指定任何敏感度标志**（既没有 `--sensitive`，也没有 `--more-sensitive`/`--very-sensitive`/`--ultra-sensitive`），等同于使用 DIAMOND 的默认（最快、种子搜索最粗）模式。DIAMOND 官方文档与基准论文（Buchfink et al. 2021）表明，`--more-sensitive` 及更高敏感度模式通过扩大种子索引和减少启发式裁剪来找到更多低相似度的真实同源，但计算开销显著更高——这与"NWNet更快但Unassigned更多"的现象直接吻合：**默认模式牺牲了一部分弱同源命中的检出率来换取速度**。
+
+### 13.3 关键差异二：e-value 阈值与后置过滤更严格
+
+- NWNet 实际传给 DIAMOND `--evalue` 参数的值是 `max_evalue=1e-5`（`nwnet/parameters.py:19` 默认值，经 `network_optimization/pipeline.py` 直传给 `backend.search(..., evalue=parameters.max_evalue)`），比 OrthoFinder2 配置中的 `-e 0.001` **严格 200 倍**——这意味着 DIAMOND 在比对阶段本身就会先天性地漏掉大量 e-value 在 1e-5~1e-3 区间、但对 OrthoFinder2 而言仍算有效同源信号的弱比对。
+- NWNet 在拿到 DIAMOND 原始结果后还会二次过滤（`nwnet/alignment/hits.py:64,120`）：`identity < min_identity(20%) or coverage < min_coverage(0.5) or evalue > max_evalue` 任一条件命中即丢弃。OrthoFinder2 的默认 `diamond` 预设**只有 e-value 阈值，没有额外的 identity/coverage 硬性过滤**，弱相似度、低覆盖度的边有更大机会保留下来参与后续 RBH/图构建。
+
+### 13.4 综合结论
+
+- **两者的"全对全"是同一层面的概念（比对了同样多的基因组对），但底层比对本身的敏感度与阈值设置并不等价**：OrthoFinder2 用更敏感的 DIAMOND 模式（`--more-sensitive`）+ 更宽松的 e-value（1e-3）+ 无额外 identity/coverage 过滤，换来了更完整的同源边集合（第十章已证实其边数约为 NWNet 同一蛋白集合的3倍）和更低的 Unassigned；NWNet 用默认（快）比对模式 + 更严格的 e-value（1e-5）+ 额外 identity/coverage 过滤，换来了约 3 倍的速度优势，但代价是漏检更多弱同源边。
+- 这一发现补充解释了第十二章遗留的"全对全之后仍有约2倍 Unassigned 差距"问题的**部分**根因（另一部分仍是第十二章定位的 GBR"无RBH即清零"过滤逻辑）：即便 `--k` 采样问题解决，比对本身的敏感度/阈值设置差异仍会独立造成一部分蛋白因为比对阶段就漏检而无法进入网络。
+- 后续验证方向（尚未实施）：在 NWNet 的 DIAMOND 调用中增加可配置的敏感度参数（如支持 `--sensitive`/`--more-sensitive`），并将默认 `max_evalue` 与 `min_identity`/`min_coverage` 的组合适当放宽（如向 OrthoFinder2 的 `1e-3` 靠拢），重跑 `test_ecoli_GBR_bitscore_k63` 观察 Unassigned 是否进一步下降及运行时间的变化幅度，从而量化"比对敏感度差异"与"GBR清零逻辑"两个因素各自的贡献占比。
