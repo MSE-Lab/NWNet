@@ -392,6 +392,85 @@ class Stage1Tests(unittest.TestCase):
             self.assertEqual(summary["network_optimization"]["optimized_edge_count"], 1)
             self.assertEqual(summary["mcl"]["cluster_count"], 1)
 
+    def test_unassigned_makeup_alignment_recovers_orphan_proteins(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            input_dir = root / "input"
+            output_dir = root / "output"
+            input_dir.mkdir()
+            _write_fasta(input_dir / "g1.faa", ">G1|a\nMMMMMMMMMM\n")
+            _write_fasta(input_dir / "g2.faa", ">G2|b\nMMMMMMMMMM\n")
+            _write_fasta(input_dir / "g3.faa", ">G3|orphan\nMMMMMMMMMM\n")
+
+            class MakeupAwareFakeBackend:
+                name = "diamond"
+                search_calls = 0
+
+                def check_available(self) -> None:
+                    return None
+
+                def search(self, query_fasta: Path, subject_fasta: Path, work_dir: Path, threads: int, evalue: float) -> Path:
+                    self.search_calls += 1
+                    raw_hits = work_dir / "raw_hits.tsv"
+                    query_text = query_fasta.read_text(encoding="utf-8")
+                    subject_text = subject_fasta.read_text(encoding="utf-8")
+                    if "unassigned_queries.faa" in query_fasta.name:
+                        raw_hits.write_text("2|G3|orphan\t0|G1|a\t50.0\t10\t10\t10\t1e-20\t85\n", encoding="utf-8")
+                    elif "G1|a" in query_text and "G2|b" in subject_text:
+                        raw_hits.write_text("G1|a\tG2|b\t45.0\t10\t10\t10\t1e-20\t80\n", encoding="utf-8")
+                    elif "G2|b" in query_text and "G1|a" in subject_text:
+                        raw_hits.write_text("G2|b\tG1|a\t45.0\t10\t10\t10\t1e-20\t80\n", encoding="utf-8")
+                    else:
+                        raw_hits.write_text("", encoding="utf-8")
+                    return raw_hits
+
+            fake_backend = MakeupAwareFakeBackend()
+            with patch("nwnet.initial_network.pipeline.get_backend", return_value=fake_backend):
+                summary = run_pipeline(
+                    InitialNetworkParameters(
+                        input_dir=input_dir,
+                        output_dir=output_dir,
+                        cpus=2,
+                        k=2,
+                        unassigned_makeup=True,
+                    )
+                )
+
+            self.assertTrue(summary["unassigned_makeup_enabled"])
+            self.assertEqual(summary["unassigned_makeup_hits_count"], 1)
+            self.assertEqual(summary["initial_edge_count"], 3)
+            network = output_dir / "initial_network" / "initial_protein_network.tsv"
+            network_content = network.read_text(encoding="utf-8")
+            self.assertIn("2\t0\t0.5", network_content)
+            makeup_status = output_dir / "alignments" / "unassigned_makeup" / "status.json"
+            self.assertTrue(makeup_status.exists())
+
+    def test_unassigned_makeup_alignment_can_be_disabled(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            input_dir = root / "input"
+            output_dir = root / "output"
+            input_dir.mkdir()
+            _write_fasta(input_dir / "g1.faa", ">G1|a\nMMMMMMMMMM\n")
+            _write_fasta(input_dir / "g2.faa", ">G2|b\nMMMMMMMMMM\n")
+            _write_fasta(input_dir / "g3.faa", ">G3|orphan\nMMMMMMMMMM\n")
+
+            fake_backend = FakeBackend()
+            with patch("nwnet.initial_network.pipeline.get_backend", return_value=fake_backend):
+                summary = run_pipeline(
+                    InitialNetworkParameters(
+                        input_dir=input_dir,
+                        output_dir=output_dir,
+                        cpus=2,
+                        k=2,
+                        unassigned_makeup=False,
+                    )
+                )
+
+            self.assertFalse(summary["unassigned_makeup_enabled"])
+            self.assertEqual(summary["unassigned_makeup_hits_count"], 0)
+            self.assertFalse((output_dir / "alignments" / "unassigned_makeup").exists())
+
 
 def _write_fasta(path: Path, text: str) -> Path:
     path.write_text(text, encoding="utf-8")

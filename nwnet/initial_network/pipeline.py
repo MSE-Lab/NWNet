@@ -19,6 +19,10 @@ from nwnet.initial_network.jobs import (
     write_done_status,
     write_failed_status,
 )
+from nwnet.initial_network.makeup import (
+    run_unassigned_makeup,
+    scan_connected_proteins_from_hits,
+)
 from nwnet.initial_network.mapping import protein_lookup, write_mappings
 from nwnet.initial_network.small_world import build_newman_watts_strogatz, write_genome_network
 from nwnet.parameters import InitialNetworkParameters
@@ -83,12 +87,30 @@ def run_pipeline(parameters: InitialNetworkParameters) -> dict[str, object]:
     else:
         log("No pending genome-pair alignments; all completed jobs are reused")
 
+    connected_indexes = scan_connected_proteins_from_hits(
+        parameters.output_dir / "alignments",
+        jobs,
+        parameters.align_method,
+        alignment_parameters,
+    )
+    makeup_hits: list[AlignmentHit] = []
+    if parameters.unassigned_makeup:
+        makeup_hits = run_unassigned_makeup(
+            parameters,
+            backend,
+            proteins,
+            connected_indexes,
+            threads=max(1, layout.parallel_jobs * layout.threads_per_job),
+            alignment_parameters=alignment_parameters,
+        )
+
     initial_edge_count = write_initial_network_from_completed_hits(
         parameters.output_dir / "alignments",
         parameters.output_dir,
         jobs,
         parameters.align_method,
         alignment_parameters,
+        include_makeup=parameters.unassigned_makeup,
     )
     write_job_manifest(
         parameters.output_dir,
@@ -107,6 +129,8 @@ def run_pipeline(parameters: InitialNetworkParameters) -> dict[str, object]:
         "pending_job_count": len(pending_jobs),
         "parallel_jobs": layout.parallel_jobs,
         "threads_per_job": layout.threads_per_job,
+        "unassigned_makeup_enabled": parameters.unassigned_makeup,
+        "unassigned_makeup_hits_count": len(makeup_hits),
         "initial_edge_count": initial_edge_count,
         "small_world_warnings": sw_result.warnings,
         "small_world_metrics": sw_result.metrics,
@@ -256,12 +280,17 @@ def merge_completed_hits(
     jobs: list[ComparisonJob],
     align_method: str,
     alignment_parameters: dict[str, object],
+    include_makeup: bool = True,
 ) -> list[AlignmentHit]:
     merged: list[AlignmentHit] = []
     for job in jobs:
         path = job_dir(alignments_dir, job)
         if is_job_complete(path, job=job, align_method=align_method, parameters=alignment_parameters):
             merged.extend(read_hits(path / "hits.tsv"))
+    if include_makeup:
+        makeup_hits_path = alignments_dir / "unassigned_makeup" / "hits.tsv"
+        if makeup_hits_path.exists():
+            merged.extend(read_hits(makeup_hits_path))
     return merged
 
 
@@ -271,6 +300,7 @@ def write_initial_network_from_completed_hits(
     jobs: list[ComparisonJob],
     align_method: str,
     alignment_parameters: dict[str, object],
+    include_makeup: bool = True,
 ) -> int:
     path = output_dir / "initial_network" / "initial_protein_network.tsv"
     ensure_dir(path.parent)
@@ -302,6 +332,25 @@ def write_initial_network_from_completed_hits(
                     + "\n"
                 )
                 count += 1
+        if include_makeup:
+            makeup_hits_path = alignments_dir / "unassigned_makeup" / "hits.tsv"
+            if makeup_hits_path.exists():
+                for hit in iter_hits(makeup_hits_path):
+                    handle.write(
+                        "\t".join(
+                            [
+                                str(hit.query_protein_index),
+                                str(hit.subject_protein_index),
+                                f"{hit.weight:.6g}",
+                                f"{hit.identity:.6g}",
+                                f"{hit.coverage:.6g}",
+                                f"{hit.evalue:.6g}",
+                                f"{hit.bitscore:.6g}",
+                            ]
+                        )
+                        + "\n"
+                    )
+                    count += 1
     return count
 
 
