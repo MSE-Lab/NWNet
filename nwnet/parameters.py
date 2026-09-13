@@ -19,6 +19,7 @@ class InitialNetworkParameters:
     max_evalue: float = 1e-5
     weighting: str = "identity"
     force: bool = False
+    unassigned_makeup: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,6 +89,7 @@ class PipelineParameters:
     max_evalue: float = 1e-5
     weighting: str = "identity"
     force: bool = False
+    unassigned_makeup: bool = True
     network_method: str = "GBR_MAD"
     rbh_parallel_jobs: int | None = None
     min_weight: float = 0.2
@@ -130,6 +132,13 @@ def add_pipeline_arguments(subparsers: argparse._SubParsersAction[argparse.Argum
     run.add_argument("--max-evalue", default=1e-5, type=float, help="Maximum e-value retained as a hit. Default: 1e-5.")
     run.add_argument("--weighting", default="identity", choices=["identity", "bitscore", "evalue"], help="Edge weighting strategy. Default: identity.")
     run.add_argument("--force", action="store_true", help="Rerun completed resumable jobs and allow reuse of an output directory with existing final results.")
+    run.add_argument(
+        "--unassigned-makeup",
+        dest="unassigned_makeup",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Perform makeup alignment for unassigned/orphan proteins after small-world genome-pair alignment. Default: true.",
+    )
     run.add_argument("--network-method", default="GBR_MAD", type=parse_network_method, metavar="{RBH,cutoff,GBR,GBR_MAD}", help="Base network filtering method. GBR uses OrthoFinder-like dynamic query thresholds. GBR_MAD is GBR with a robust median/MAD fallback threshold for queries without any RBH (instead of zeroing out all their edges). Default: GBR_MAD.")
     run.add_argument(
         "--rbh-parallel-jobs",
@@ -179,6 +188,7 @@ def pipeline_parameters_from_args(args: argparse.Namespace) -> PipelineParameter
         max_evalue=args.max_evalue,
         weighting=args.weighting,
         force=args.force,
+        unassigned_makeup=args.unassigned_makeup,
         network_method=args.network_method,
         rbh_parallel_jobs=max(1, args.rbh_parallel_jobs) if args.rbh_parallel_jobs is not None else None,
         min_weight=args.min_weight,
@@ -264,6 +274,7 @@ def initial_parameters(parameters: PipelineParameters) -> InitialNetworkParamete
         max_evalue=parameters.max_evalue,
         weighting=parameters.weighting,
         force=parameters.force,
+        unassigned_makeup=parameters.unassigned_makeup,
     )
 
 
