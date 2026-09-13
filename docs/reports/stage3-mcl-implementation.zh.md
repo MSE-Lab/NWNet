@@ -247,6 +247,19 @@ clusters.tsv 是否存在
    - 当 $\bar{C} \ge C_{\text{threshold}}$（默认 2.0，多拷贝扩张）：输出最高 $I_{\max} = 1.50$，强化切分分离旁系同源亚群；
    - 当 $1.0 < \bar{C} < 2.0$：在 $[I_{\min}, I_{\max}]$ 之间线性插值。
 
+## Post-MCL 事后拓扑与基因组分布校验机制（Refinement & Merge-Back）
+
+为了彻底消除 MCL 算法在局部瓶颈处机械切割导致的同源群过度碎裂（Over-split）问题，Stage 3 在各个 CC 完成聚类后引入了**事后校验与合并机制**（`--post-mcl-refinement`）：
+
+1. **拓扑连接相对强度校验**：
+   计算同一 CC 拆分出来的任意两个子簇 $C_i, C_j$ 之间的几何平均连接度：
+   $$\text{Connectivity}(C_i, C_j) = \frac{\sum_{u \in C_i, v \in C_j} w(u, v)}{\sqrt{\sum_{u, v \in C_i} w(u, v) \times \sum_{u, v \in C_j} w(u, v)}}$$
+   当 $\text{Connectivity} \ge \text{post\_mcl\_min\_connectivity}$（默认 0.50）时，判定为拓扑连续的单一实体，触发合并（Merge-Back）。
+2. **基因组重叠模式协同校验**：
+   若两子簇在物种存在性上的 Jaccard 相似度高（$\ge \text{post\_mcl\_min\_genome\_jaccard}$，默认 0.80）且连接度达到回退阈值，判定为核心家族误切并执行合并。
+3. **可审计性**：
+   所有合并事件及度量指标写入 `intermediates/mcl/adaptive/post_mcl_merges.tsv`。
+
 默认参数：
 
 ```text
@@ -254,6 +267,9 @@ I_min = 1.2
 I_max = 1.5
 modularity_threshold = 0.2
 copy_ratio_threshold = 2.0
+post_mcl_refinement = True
+post_mcl_min_connectivity = 0.5
+post_mcl_min_genome_jaccard = 0.8
 ```
 
 示例：

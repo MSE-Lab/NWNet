@@ -63,6 +63,9 @@ class MclParameters:
     genome_coverage_threshold: float = 0.9
     single_copy_threshold: float = 0.9
     copy_number_threshold: float = 2.0
+    post_mcl_refinement: bool = True
+    post_mcl_min_connectivity: float = 0.5
+    post_mcl_min_genome_jaccard: float = 0.8
     cpus: int = 1
     force: bool = False
 
@@ -119,6 +122,9 @@ class PipelineParameters:
     genome_coverage_threshold: float = 0.9
     single_copy_threshold: float = 0.9
     copy_number_threshold: float = 2.0
+    post_mcl_refinement: bool = True
+    post_mcl_min_connectivity: float = 0.5
+    post_mcl_min_genome_jaccard: float = 0.8
     benchmark_export: str = "none"
     softcore_rescue: bool = True
     softcore_coverage_threshold: float = 0.95
@@ -179,6 +185,25 @@ def add_pipeline_arguments(subparsers: argparse._SubParsersAction[argparse.Argum
     run.add_argument("--genome-coverage-threshold", default=0.9, type=float, help="Minimum fraction of genomes a CC must cover to be considered a core family for the single-copy override. Default: 0.9.")
     run.add_argument("--single-copy-threshold", default=0.9, type=float, help="Minimum fraction of covered genomes contributing exactly one copy for the core single-copy override to trigger (skips Louvain, uses default inflation). Default: 0.9.")
     run.add_argument("--copy-number-threshold", default=2.0, type=float, help="Average copy-number ratio per covered genome in a CC at which adaptive inflation reaches --inflation-max. Default: 2.0.")
+    run.add_argument(
+        "--post-mcl-refinement",
+        dest="post_mcl_refinement",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Perform post-MCL topological and genome-profile refinement (merge-back) for subclusters within a connected component. Default: true.",
+    )
+    run.add_argument(
+        "--post-mcl-min-connectivity",
+        default=0.5,
+        type=float,
+        help="Minimum inter-cluster relative connectivity threshold to merge subclusters back during post-MCL refinement. Default: 0.5.",
+    )
+    run.add_argument(
+        "--post-mcl-min-genome-jaccard",
+        default=0.8,
+        type=float,
+        help="Minimum genome presence Jaccard index to merge subclusters back during post-MCL refinement. Default: 0.8.",
+    )
     run.add_argument("--benchmark-export", default="none", choices=["none", "pairwise"], help="Optional benchmark export format. Default: none.")
     run.add_argument(
         "--softcore-rescue",
@@ -262,6 +287,9 @@ def pipeline_parameters_from_args(args: argparse.Namespace) -> PipelineParameter
         genome_coverage_threshold=args.genome_coverage_threshold,
         single_copy_threshold=args.single_copy_threshold,
         copy_number_threshold=args.copy_number_threshold,
+        post_mcl_refinement=args.post_mcl_refinement,
+        post_mcl_min_connectivity=args.post_mcl_min_connectivity,
+        post_mcl_min_genome_jaccard=args.post_mcl_min_genome_jaccard,
         benchmark_export=args.benchmark_export,
         softcore_rescue=args.softcore_rescue,
         softcore_coverage_threshold=args.softcore_coverage_threshold,
@@ -307,6 +335,9 @@ def mcl_parameters(parameters: PipelineParameters) -> MclParameters:
         genome_coverage_threshold=parameters.genome_coverage_threshold,
         single_copy_threshold=parameters.single_copy_threshold,
         copy_number_threshold=parameters.copy_number_threshold,
+        post_mcl_refinement=parameters.post_mcl_refinement,
+        post_mcl_min_connectivity=parameters.post_mcl_min_connectivity,
+        post_mcl_min_genome_jaccard=parameters.post_mcl_min_genome_jaccard,
         cpus=parameters.cpus,
         force=parameters.force,
     )

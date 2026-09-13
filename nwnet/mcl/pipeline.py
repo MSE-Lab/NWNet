@@ -27,6 +27,7 @@ from .graph_io import (
 from .jobs import AdaptiveMclJob, is_job_complete, write_done_status, write_failed_status
 from .louvain import component_edge_lists, connected_components, density, require_igraph
 from .mcl_runner import run_mcl_from_abc
+from .refinement import MergeRecord, refine_subclusters, write_merge_records
 
 
 @dataclass(slots=True)
@@ -215,10 +216,33 @@ def run_adaptive_pipeline(parameters: MclParameters) -> dict[str, object]:
         else:
             log("No pending adaptive MCL jobs; completed jobs are reused")
 
-        for decision, _edge_path, job in runnable:
+        all_merge_records: list[MergeRecord] = []
+        for decision, edge_path, job in runnable:
             path = job_dir(jobs_dir, decision.cc_id)
             if is_job_complete(path, job=job):
-                clusters.extend(read_clusters(path / "clusters.tsv"))
+                cc_clusters = read_clusters(path / "clusters.tsv")
+                if parameters.post_mcl_refinement and len(cc_clusters) > 1:
+                    cc_edges = read_cc_edges(edge_path)
+                    refined_cc_clusters, merge_records = refine_subclusters(
+                        cc_id=decision.cc_id,
+                        subclusters=cc_clusters,
+                        edges=cc_edges,
+                        protein_to_genome=protein_to_genome,
+                        min_connectivity=parameters.post_mcl_min_connectivity,
+                        min_genome_jaccard=parameters.post_mcl_min_genome_jaccard,
+                    )
+                    if merge_records:
+                        all_merge_records.extend(merge_records)
+                    clusters.extend(refined_cc_clusters)
+                else:
+                    clusters.extend(cc_clusters)
+
+        if parameters.post_mcl_refinement:
+            write_merge_records(output_dir / "post_mcl_merges.tsv", all_merge_records)
+            if all_merge_records:
+                log(f"Post-MCL refinement: performed {len(all_merge_records)} merges across {len({r.cc_id for r in all_merge_records})} CCs")
+            else:
+                log("Post-MCL refinement: verified all subclusters; 0 merges required")
 
     clusters = sort_clusters(clusters)
     log(f"Adaptive MCL output clusters: {len(clusters)}")
@@ -233,6 +257,9 @@ def run_adaptive_pipeline(parameters: MclParameters) -> dict[str, object]:
             "inflation": parameters.inflation,
             "inflation_min": parameters.inflation_min,
             "inflation_max": parameters.inflation_max,
+            "post_mcl_refinement": parameters.post_mcl_refinement,
+            "post_mcl_min_connectivity": parameters.post_mcl_min_connectivity,
+            "post_mcl_min_genome_jaccard": parameters.post_mcl_min_genome_jaccard,
             "mcl_max_threads_per_job": parameters.cpus,
         },
     )
@@ -405,6 +432,17 @@ class EdgeShardWriter:
         return handle
 
 
+def read_cc_edges(edge_path: Path) -> list[tuple[int, int, float]]:
+    edges: list[tuple[int, int, float]] = []
+    with edge_path.open("r", encoding="utf-8", newline="") as handle:
+        reader = csv.reader(handle, delimiter="\t")
+        for row in reader:
+            if not row or len(row) < 3:
+                continue
+            edges.append((int(row[0]), int(row[1]), float(row[2])))
+    return edges
+
+
 def cc_edge_path(edge_dir: Path, cc_id: int) -> Path:
     return edge_dir / f"cc_{cc_id:05d}.abc"
 
@@ -540,6 +578,9 @@ def write_metrics(
             "inflation_min": parameters.inflation_min,
             "inflation_max": parameters.inflation_max,
             "copy_number_threshold": parameters.copy_number_threshold,
+            "post_mcl_refinement": parameters.post_mcl_refinement,
+            "post_mcl_min_connectivity": parameters.post_mcl_min_connectivity,
+            "post_mcl_min_genome_jaccard": parameters.post_mcl_min_genome_jaccard,
             "cpus": parameters.cpus,
             "skip_small_cc_count": sum(1 for decision in decisions if decision.mcl_action == "skip_small_cc"),
             "core_single_copy_override_cc_count": sum(1 for decision in decisions if decision.mcl_action == "core_single_copy_override"),
