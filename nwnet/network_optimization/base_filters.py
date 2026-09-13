@@ -67,6 +67,8 @@ def apply_base_filter(
         return deduplicate_undirected_edges(edge for edge in edges if edge.weight >= min_weight)
     if method == "GBR":
         return filter_gbr(edges, proteins)
+    if method == "GBR_MAD":
+        return filter_gbr_mad(edges, proteins)
     raise ValueError(f"Unsupported network_method: {method}")
 
 
@@ -83,6 +85,8 @@ def apply_base_filter_from_file(
         return deduplicate_undirected_edges(edge for edge in iter_initial_network(path) if edge.weight >= min_weight)
     if method == "GBR":
         return filter_gbr_from_file(path, proteins)
+    if method == "GBR_MAD":
+        return filter_gbr_mad_from_file(path, proteins)
     raise ValueError(f"Unsupported network_method: {method}")
 
 
@@ -100,6 +104,8 @@ def write_base_filter_from_file(
         edges = deduplicate_undirected_edges(edge for edge in iter_initial_network(input_path) if edge.weight >= min_weight)
     elif method == "GBR":
         edges = filter_gbr_from_file_iter(input_path, proteins)
+    elif method == "GBR_MAD":
+        edges = filter_gbr_mad_from_file_iter(input_path, proteins)
     else:
         raise ValueError(f"Unsupported network_method: {method}")
     return write_weighted_edge_stream(output_path, edges)
@@ -309,6 +315,168 @@ def filter_gbr_from_file_iter(path: Path, proteins: dict[int, ProteinInfo]) -> I
         if edge.weight >= threshold:
             _record_undirected_best(edge, retained_best)
     return retained_best.values()
+
+
+def filter_gbr_mad(edges: list[EdgeRecord], proteins: dict[int, ProteinInfo]) -> list[WeightedEdge]:
+    genome_by_protein = _genome_indexes_by_protein(proteins)
+    best_weight: dict[int, float] = {}
+    directed_hits: dict[int, BestHitTargets] = {}
+
+    for edge in edges:
+        if edge.source == edge.target:
+            continue
+        source_genome = genome_by_protein[edge.source]
+        target_genome = genome_by_protein[edge.target]
+        if source_genome == target_genome:
+            continue
+        _record_best(edge.source, edge.target, target_genome, edge.weight, best_weight, directed_hits)
+
+    threshold_by_query: dict[int, float] = {}
+    for edge in edges:
+        if edge.source == edge.target:
+            continue
+        source_genome = genome_by_protein[edge.source]
+        target_genome = genome_by_protein[edge.target]
+        if source_genome == target_genome:
+            continue
+        forward = directed_hits.get(pack_directed_pair(edge.source, target_genome))
+        reverse = directed_hits.get(pack_directed_pair(edge.target, source_genome))
+        if (
+            _hit_contains(forward, edge.target)
+            and _hit_contains(reverse, edge.source)
+        ):
+            current = threshold_by_query.get(edge.source)
+            if current is None or edge.weight < current:
+                threshold_by_query[edge.source] = edge.weight
+
+    weights_by_query: dict[int, list[float]] = {}
+    for edge in edges:
+        if edge.source == edge.target:
+            continue
+        source_genome = genome_by_protein[edge.source]
+        target_genome = genome_by_protein[edge.target]
+        if source_genome == target_genome:
+            continue
+        if edge.source in threshold_by_query:
+            continue
+        weights_by_query.setdefault(edge.source, []).append(edge.weight)
+
+    mad_threshold_by_query = {
+        source: _robust_mad_threshold(weights) for source, weights in weights_by_query.items()
+    }
+
+    retained_best: dict[int, WeightedEdge] = {}
+    for edge in edges:
+        if edge.source == edge.target:
+            continue
+        source_genome = genome_by_protein[edge.source]
+        target_genome = genome_by_protein[edge.target]
+        if source_genome == target_genome:
+            continue
+        threshold = threshold_by_query.get(edge.source)
+        if threshold is None:
+            threshold = mad_threshold_by_query.get(edge.source, 0.0)
+        if edge.weight >= threshold:
+            _record_undirected_best(edge, retained_best)
+    return list(retained_best.values())
+
+
+def filter_gbr_mad_from_file(path: Path, proteins: dict[int, ProteinInfo]) -> list[WeightedEdge]:
+    return list(filter_gbr_mad_from_file_iter(path, proteins))
+
+
+def filter_gbr_mad_from_file_iter(path: Path, proteins: dict[int, ProteinInfo]) -> Iterable[WeightedEdge]:
+    genome_by_protein = _genome_indexes_by_protein(proteins)
+    best_weight: dict[int, float] = {}
+    directed_hits: dict[int, BestHitTargets] = {}
+
+    for edge in iter_initial_network(path):
+        if edge.source == edge.target:
+            continue
+        source_genome = genome_by_protein[edge.source]
+        target_genome = genome_by_protein[edge.target]
+        if source_genome == target_genome:
+            continue
+        _record_best(edge.source, edge.target, target_genome, edge.weight, best_weight, directed_hits)
+
+    threshold_by_query: dict[int, float] = {}
+    for edge in iter_initial_network(path):
+        if edge.source == edge.target:
+            continue
+        source_genome = genome_by_protein[edge.source]
+        target_genome = genome_by_protein[edge.target]
+        if source_genome == target_genome:
+            continue
+        forward = directed_hits.get(pack_directed_pair(edge.source, target_genome))
+        reverse = directed_hits.get(pack_directed_pair(edge.target, source_genome))
+        if (
+            _hit_contains(forward, edge.target)
+            and _hit_contains(reverse, edge.source)
+        ):
+            current = threshold_by_query.get(edge.source)
+            if current is None or edge.weight < current:
+                threshold_by_query[edge.source] = edge.weight
+
+    weights_by_query: dict[int, list[float]] = {}
+    for edge in iter_initial_network(path):
+        if edge.source == edge.target:
+            continue
+        source_genome = genome_by_protein[edge.source]
+        target_genome = genome_by_protein[edge.target]
+        if source_genome == target_genome:
+            continue
+        if edge.source in threshold_by_query:
+            continue
+        weights_by_query.setdefault(edge.source, []).append(edge.weight)
+
+    mad_threshold_by_query = {
+        source: _robust_mad_threshold(weights) for source, weights in weights_by_query.items()
+    }
+
+    retained_best: dict[int, WeightedEdge] = {}
+    for edge in iter_initial_network(path):
+        if edge.source == edge.target:
+            continue
+        source_genome = genome_by_protein[edge.source]
+        target_genome = genome_by_protein[edge.target]
+        if source_genome == target_genome:
+            continue
+        threshold = threshold_by_query.get(edge.source)
+        if threshold is None:
+            threshold = mad_threshold_by_query.get(edge.source, 0.0)
+        if edge.weight >= threshold:
+            _record_undirected_best(edge, retained_best)
+    return retained_best.values()
+
+
+def _median(sorted_values: list[float]) -> float:
+    count = len(sorted_values)
+    middle = count // 2
+    if count % 2 == 1:
+        return sorted_values[middle]
+    return (sorted_values[middle - 1] + sorted_values[middle]) / 2.0
+
+
+def _robust_mad_threshold(weights: list[float]) -> float:
+    """Compute a robust lower-bound threshold for a protein's outgoing edge weights.
+
+    Uses the median and the median absolute deviation (MAD) instead of the mean and
+    standard deviation, so a handful of genuinely strong or weak outlier edges do not
+    distort the estimate. Edges with weight below ``median - 1.4826 * MAD`` are treated
+    as noise; 1.4826 is the standard constant that rescales the MAD to be comparable to
+    a standard deviation under a normal-distribution assumption.
+    """
+    if not weights:
+        return 0.0
+    if len(weights) == 1:
+        return weights[0]
+    sorted_weights = sorted(weights)
+    median = _median(sorted_weights)
+    deviations = sorted(abs(weight - median) for weight in weights)
+    mad = _median(deviations)
+    if mad == 0.0:
+        return min(weights)
+    return median - 1.4826 * mad
 
 
 def _record_undirected_best(edge: WeightedEdge, best: dict[int, WeightedEdge]) -> None:

@@ -241,6 +241,53 @@ class Stage2Tests(unittest.TestCase):
 
         self.assertEqual({edge.key(): edge.weight for edge in filtered}, {(0, 1): 0.8, (0, 2): 0.7})
 
+    def test_gbr_zeroes_all_edges_for_query_without_any_rbh(self) -> None:
+        proteins = _proteins([0, 1, 1, 1])
+        edges = [
+            EdgeRecord(0, 1, 0.9),
+            EdgeRecord(0, 2, 0.85),
+            EdgeRecord(0, 3, 0.1),
+        ]
+
+        filtered = apply_base_filter(edges, proteins, "GBR", min_weight=0.2)
+
+        self.assertEqual(filtered, [])
+
+    def test_gbr_mad_keeps_dense_edges_and_drops_outlier_for_query_without_rbh(self) -> None:
+        proteins = _proteins([0, 1, 1, 1])
+        edges = [
+            EdgeRecord(0, 1, 0.9),
+            EdgeRecord(0, 2, 0.85),
+            EdgeRecord(0, 3, 0.1),
+        ]
+
+        filtered = apply_base_filter(edges, proteins, "GBR_MAD", min_weight=0.2)
+
+        self.assertEqual({edge.key() for edge in filtered}, {(0, 1), (0, 2)})
+
+    def test_gbr_mad_preserves_gbr_behavior_for_queries_with_rbh(self) -> None:
+        proteins = _proteins([0, 0, 1, 1, 2])
+        edges = [
+            EdgeRecord(0, 2, 0.8),
+            EdgeRecord(2, 0, 0.8),
+            EdgeRecord(0, 4, 0.5),
+            EdgeRecord(4, 0, 0.5),
+            EdgeRecord(1, 3, 0.9),
+            EdgeRecord(3, 1, 0.9),
+            EdgeRecord(0, 3, 0.6),
+            EdgeRecord(3, 0, 0.6),
+            EdgeRecord(1, 2, 0.6),
+            EdgeRecord(2, 1, 0.6),
+        ]
+
+        gbr_filtered = apply_base_filter(edges, proteins, "GBR", min_weight=0.2)
+        gbr_mad_filtered = apply_base_filter(edges, proteins, "GBR_MAD", min_weight=0.2)
+
+        self.assertEqual(
+            {edge.key() for edge in gbr_filtered},
+            {edge.key() for edge in gbr_mad_filtered},
+        )
+
     def test_representatives_are_selected_by_weighted_degree_layers(self) -> None:
         edges = [
             EdgeRecord(0, 1, 1.0),

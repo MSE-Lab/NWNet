@@ -128,7 +128,7 @@ def add_pipeline_arguments(subparsers: argparse._SubParsersAction[argparse.Argum
     run.add_argument("--max-evalue", default=1e-5, type=float, help="Maximum e-value retained as a hit. Default: 1e-5.")
     run.add_argument("--weighting", default="identity", choices=["identity", "bitscore", "evalue"], help="Edge weighting strategy. Default: identity.")
     run.add_argument("--force", action="store_true", help="Rerun completed resumable jobs and allow reuse of an output directory with existing final results.")
-    run.add_argument("--network-method", default="rbh", type=parse_network_method, metavar="{rbh,cutoff,GBR}", help="Base network filtering method. GBR uses OrthoFinder-like dynamic query thresholds. Default: rbh.")
+    run.add_argument("--network-method", default="rbh", type=parse_network_method, metavar="{rbh,cutoff,GBR,GBR_MAD}", help="Base network filtering method. GBR uses OrthoFinder-like dynamic query thresholds. GBR_MAD is GBR with a robust median/MAD fallback threshold for queries without any RBH (instead of zeroing out all their edges). Default: rbh.")
     run.add_argument(
         "--rbh-parallel-jobs",
         default=None,
@@ -206,9 +206,11 @@ def parse_network_method(value: str) -> str:
     normalized = value.lower()
     if normalized == "gbr":
         return "GBR"
+    if normalized == "gbr_mad":
+        return "GBR_MAD"
     if normalized in {"rbh", "cutoff"}:
         return normalized
-    raise argparse.ArgumentTypeError("network method must be one of: rbh, cutoff, GBR")
+    raise argparse.ArgumentTypeError("network method must be one of: rbh, cutoff, GBR, GBR_MAD")
 
 
 def mcl_parameters(parameters: PipelineParameters) -> MclParameters:
