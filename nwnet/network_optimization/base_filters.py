@@ -60,7 +60,7 @@ def apply_base_filter(
     method: str,
     min_weight: float,
 ) -> list[WeightedEdge]:
-    if method == "rbh":
+    if method == "RBH":
         _ensure_global_rbh_allowed(proteins)
         return filter_rbh(edges, proteins)
     if method == "cutoff":
@@ -78,7 +78,7 @@ def apply_base_filter_from_file(
     method: str,
     min_weight: float,
 ) -> list[WeightedEdge]:
-    if method == "rbh":
+    if method == "RBH":
         _ensure_global_rbh_allowed(proteins)
         return filter_rbh_from_file(path, proteins)
     if method == "cutoff":
@@ -97,7 +97,7 @@ def write_base_filter_from_file(
     method: str,
     min_weight: float,
 ) -> int:
-    if method == "rbh":
+    if method == "RBH":
         _ensure_global_rbh_allowed(proteins)
         edges = filter_rbh_from_file_iter(input_path, proteins)
     elif method == "cutoff":

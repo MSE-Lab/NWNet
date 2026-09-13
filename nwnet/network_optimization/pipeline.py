@@ -51,7 +51,7 @@ def run_pipeline(parameters: NetworkOptimizationParameters) -> dict[str, object]
     log(f"Reading proteins: {parameters.proteins_tsv}")
     proteins = read_proteins(parameters.proteins_tsv)
     log(f"Protein records: {len(proteins)}")
-    needs_job_based_rbh = parameters.network_method == "rbh" and requires_job_based_rbh(proteins)
+    needs_job_based_rbh = parameters.network_method == "RBH" and requires_job_based_rbh(proteins)
     use_alignment_jobs_for_rbh = needs_job_based_rbh and can_filter_rbh_from_alignment_jobs(parameters)
     if needs_job_based_rbh and not use_alignment_jobs_for_rbh:
         raise ValueError(
@@ -252,7 +252,7 @@ def completed_alignment_job_ids(comparison_jobs_tsv: Path):
 
 def can_filter_rbh_from_alignment_jobs(parameters: NetworkOptimizationParameters) -> bool:
     return (
-        parameters.network_method == "rbh"
+        parameters.network_method == "RBH"
         and parameters.alignments_dir is not None
         and parameters.comparison_jobs_tsv is not None
         and parameters.alignments_dir.exists()

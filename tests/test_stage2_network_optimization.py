@@ -101,7 +101,7 @@ class Stage2Tests(unittest.TestCase):
             EdgeRecord(1, 0, 0.9),
         ]
 
-        rbh = apply_base_filter(edges, proteins, "rbh", min_weight=0.2)
+        rbh = apply_base_filter(edges, proteins, "RBH", min_weight=0.2)
 
         self.assertEqual({edge.key(): edge.weight for edge in rbh}, {(0, 1): 0.9})
 
@@ -117,7 +117,7 @@ class Stage2Tests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            count = write_base_filter_from_file(input_path, output_path, _proteins([0, 1]), "rbh", min_weight=0.2)
+            count = write_base_filter_from_file(input_path, output_path, _proteins([0, 1]), "RBH", min_weight=0.2)
 
             self.assertEqual(count, 1)
             self.assertIn("0\t1\t0.9\n", output_path.read_text(encoding="utf-8"))
@@ -135,7 +135,7 @@ class Stage2Tests(unittest.TestCase):
             )
 
             with self.assertRaisesRegex(ValueError, "more than 500 genomes"):
-                write_base_filter_from_file(input_path, output_path, _proteins(list(range(501))), "rbh", min_weight=0.2)
+                write_base_filter_from_file(input_path, output_path, _proteins(list(range(501))), "RBH", min_weight=0.2)
 
     def test_best_hit_storage_uses_scalar_until_tie(self) -> None:
         best_weight: dict[int, float] = {}
@@ -488,7 +488,7 @@ class Stage2Tests(unittest.TestCase):
                     proteins_tsv=proteins_tsv,
                     sequence_fasta=sequence_fasta,
                     output_dir=output_dir,
-                    network_method="rbh",
+                    network_method="RBH",
                     min_cc_size_for_representatives=5,
                 )
             )
@@ -519,7 +519,7 @@ class Stage2Tests(unittest.TestCase):
                         proteins_tsv=proteins_tsv,
                         sequence_fasta=sequence_fasta,
                         output_dir=output_dir,
-                        network_method="rbh",
+                        network_method="RBH",
                         min_cc_size_for_representatives=5,
                     )
                 )
@@ -596,7 +596,7 @@ class Stage2Tests(unittest.TestCase):
                         proteins_tsv=proteins_tsv,
                         sequence_fasta=sequence_fasta,
                         output_dir=output_dir,
-                        network_method="rbh",
+                        network_method="RBH",
                         min_cc_size_for_representatives=5,
                         alignments_dir=alignments_dir,
                         comparison_jobs_tsv=comparison_jobs,
@@ -641,7 +641,7 @@ class Stage2Tests(unittest.TestCase):
                         sequence_fasta=sequence_fasta,
                         output_dir=output_dir,
                         cpus=56,
-                        network_method="rbh",
+                        network_method="RBH",
                         min_cc_size_for_representatives=5,
                         alignments_dir=alignments_dir,
                         comparison_jobs_tsv=comparison_jobs,
@@ -685,7 +685,7 @@ class Stage2Tests(unittest.TestCase):
                         sequence_fasta=sequence_fasta,
                         output_dir=output_dir,
                         cpus=56,
-                        network_method="rbh",
+                        network_method="RBH",
                         rbh_parallel_jobs=3,
                         min_cc_size_for_representatives=5,
                         alignments_dir=alignments_dir,
