@@ -73,7 +73,16 @@ class OrthogroupParameters:
     genomes_tsv: Path
     proteins_tsv: Path
     output_dir: Path
+    sequence_fasta: Path | None = None
+    align_method: str = "diamond"
+    cpus: int = 1
     benchmark_export: str = "none"
+    softcore_rescue: bool = True
+    softcore_coverage_threshold: float = 0.95
+    softcore_single_copy_threshold: float = 0.90
+    softcore_min_identity: float = 20.0
+    softcore_min_coverage: float = 0.5
+    softcore_max_evalue: float = 1e-5
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,6 +120,12 @@ class PipelineParameters:
     single_copy_threshold: float = 0.9
     copy_number_threshold: float = 2.0
     benchmark_export: str = "none"
+    softcore_rescue: bool = True
+    softcore_coverage_threshold: float = 0.95
+    softcore_single_copy_threshold: float = 0.90
+    softcore_min_identity: float = 20.0
+    softcore_min_coverage: float = 0.5
+    softcore_max_evalue: float = 1e-5
     keep_intermediates: bool = True
     clean_intermediates: bool = False
 
@@ -166,6 +181,43 @@ def add_pipeline_arguments(subparsers: argparse._SubParsersAction[argparse.Argum
     run.add_argument("--copy-number-threshold", default=2.0, type=float, help="Average copy-number ratio per covered genome in a CC at which adaptive inflation reaches --inflation-max. Default: 2.0.")
     run.add_argument("--benchmark-export", default="none", choices=["none", "pairwise"], help="Optional benchmark export format. Default: none.")
     run.add_argument(
+        "--softcore-rescue",
+        dest="softcore_rescue",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Perform targeted representative validation and rescue for SoftCore clusters (missing 1-3 genomes) before final output. Default: true.",
+    )
+    run.add_argument(
+        "--softcore-coverage-threshold",
+        default=0.95,
+        type=float,
+        help="Minimum genome coverage fraction for a cluster to be considered a candidate for SoftCore rescue. Default: 0.95.",
+    )
+    run.add_argument(
+        "--softcore-single-copy-threshold",
+        default=0.90,
+        type=float,
+        help="Minimum single-copy fraction for a cluster to be considered a candidate for SoftCore rescue. Default: 0.90.",
+    )
+    run.add_argument(
+        "--softcore-min-identity",
+        default=20.0,
+        type=float,
+        help="Minimum percent identity for SoftCore rescue hits. Default: 20.0.",
+    )
+    run.add_argument(
+        "--softcore-min-coverage",
+        default=0.5,
+        type=float,
+        help="Minimum sequence coverage for SoftCore rescue hits. Default: 0.5.",
+    )
+    run.add_argument(
+        "--softcore-max-evalue",
+        default=1e-5,
+        type=float,
+        help="Maximum e-value for SoftCore rescue hits. Default: 1e-5.",
+    )
+    run.add_argument(
         "--keep-intermediates",
         action="store_true",
         help="Deprecated compatibility flag; intermediate files are kept by default under <output-dir>/intermediates.",
@@ -211,6 +263,12 @@ def pipeline_parameters_from_args(args: argparse.Namespace) -> PipelineParameter
         single_copy_threshold=args.single_copy_threshold,
         copy_number_threshold=args.copy_number_threshold,
         benchmark_export=args.benchmark_export,
+        softcore_rescue=args.softcore_rescue,
+        softcore_coverage_threshold=args.softcore_coverage_threshold,
+        softcore_single_copy_threshold=args.softcore_single_copy_threshold,
+        softcore_min_identity=args.softcore_min_identity,
+        softcore_min_coverage=args.softcore_min_coverage,
+        softcore_max_evalue=args.softcore_max_evalue,
         keep_intermediates=True,
         clean_intermediates=args.clean_intermediates,
     )
@@ -261,7 +319,16 @@ def orthogroup_parameters(parameters: PipelineParameters) -> OrthogroupParameter
         genomes_tsv=intermediate_root / "mappings" / "genomes.tsv",
         proteins_tsv=intermediate_root / "mappings" / "proteins.tsv",
         output_dir=parameters.output_dir / "Orthogroups",
+        sequence_fasta=intermediate_root / "mappings" / "protein_sequences.faa",
+        align_method=parameters.align_method,
+        cpus=parameters.cpus,
         benchmark_export=parameters.benchmark_export,
+        softcore_rescue=parameters.softcore_rescue,
+        softcore_coverage_threshold=parameters.softcore_coverage_threshold,
+        softcore_single_copy_threshold=parameters.softcore_single_copy_threshold,
+        softcore_min_identity=parameters.softcore_min_identity,
+        softcore_min_coverage=parameters.softcore_min_coverage,
+        softcore_max_evalue=parameters.softcore_max_evalue,
     )
 
 

@@ -3,9 +3,14 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
-from nwnet.orthogroups.loader import read_proteins
+from nwnet.orthogroups.loader import GenomeInfo, ProteinInfo, read_proteins
 from nwnet.orthogroups.pipeline import run_pipeline
+from nwnet.orthogroups.rescue import (
+    identify_candidate_softcore_clusters,
+    rescue_softcore_clusters,
+)
 from nwnet.parameters import OrthogroupParameters
 
 
@@ -76,6 +81,74 @@ class Stage4Tests(unittest.TestCase):
             pairs = (output / "Benchmark" / "ortholog_pairs.tsv").read_text(encoding="utf-8").splitlines()
             self.assertIn("G1|a\tG2|b", pairs)
             self.assertNotIn("G1|a\tG1|d", pairs)
+
+    def test_identify_candidate_softcore_clusters(self) -> None:
+        # 20 genomes: cluster covering 19 genomes (95%) is candidate
+        proteins = {
+            i: ProteinInfo(protein_index=i, protein_id=f"P_{i}", genome_index=i)
+            for i in range(20)
+        }
+        # Cluster 1 covers genomes 0..18 (19/20 = 0.95), missing genome 19
+        clusters = {
+            1: list(range(19)),
+            2: list(range(20)),  # Full core, not candidate
+            3: list(range(5)),   # Low coverage, not candidate
+        }
+
+        candidates = identify_candidate_softcore_clusters(
+            clusters,
+            proteins,
+            total_genomes=20,
+            coverage_threshold=0.95,
+            single_copy_threshold=0.90,
+        )
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0].cluster_id, 1)
+        self.assertEqual(candidates[0].missing_genomes, {19})
+
+    @patch("nwnet.orthogroups.rescue.get_backend")
+    def test_rescue_softcore_clusters_success(self, mock_get_backend: MagicMock) -> None:
+        mock_backend = MagicMock()
+        mock_get_backend.return_value = mock_backend
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            raw_hits_file = root / "rescue" / "raw_hits.tsv"
+            raw_hits_file.parent.mkdir(parents=True, exist_ok=True)
+            # fields: qseqid, sseqid, pident, length, qlen, slen, evalue, bitscore
+            raw_hits_file.write_text("19|19\t0|1\t95.0\t100\t100\t100\t1e-30\t250.0\n", encoding="utf-8")
+            mock_backend.search.return_value = raw_hits_file
+
+            fasta = root / "protein_sequences.faa"
+            with fasta.open("w") as f:
+                for i in range(20):
+                    f.write(f">{i}|P_{i}\n{'ACDEFGHIKLMNPQRSTVWY' * 5}\n")
+
+            genomes = [GenomeInfo(genome_index=i, genome_id=f"G{i}", fasta_path=f"g{i}.faa") for i in range(20)]
+            proteins = {
+                i: ProteinInfo(protein_index=i, protein_id=f"G{i}|P_{i}", genome_index=i)
+                for i in range(20)
+            }
+            # Cluster 1 has 19 proteins (genomes 0..18), missing genome 19
+            clusters = {1: list(range(19))}
+
+            updated_clusters, records = rescue_softcore_clusters(
+                clusters=clusters,
+                genomes=genomes,
+                proteins=proteins,
+                sequence_fasta=fasta,
+                rescue_dir=root / "rescue",
+                coverage_threshold=0.95,
+                single_copy_threshold=0.90,
+            )
+
+            self.assertEqual(len(records), 1)
+            self.assertEqual(records[0].cluster_id, 1)
+            self.assertEqual(records[0].protein_index, 19)
+            self.assertEqual(records[0].genome_index, 19)
+            # Now cluster 1 has 20 proteins (100% Core)
+            self.assertEqual(len(updated_clusters[1]), 20)
+            self.assertIn(19, updated_clusters[1])
 
     def test_read_proteins_keeps_only_orthogroup_required_fields(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

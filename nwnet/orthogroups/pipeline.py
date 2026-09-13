@@ -6,6 +6,7 @@ from nwnet.parameters import OrthogroupParameters
 
 from .benchmark import write_pairwise_benchmark
 from .loader import read_cluster_members, read_genomes, read_proteins
+from .rescue import rescue_softcore_clusters, write_softcore_rescued_tsv
 from .summary import build_orthogroups
 from .writer import (
     write_gene_count,
@@ -30,6 +31,24 @@ def run_pipeline(parameters: OrthogroupParameters) -> dict[str, object]:
     log(f"MCL clusters: {len(clusters)}")
     validate_clusters(clusters, proteins)
 
+    rescued_records = []
+    if parameters.softcore_rescue and parameters.sequence_fasta is not None and parameters.sequence_fasta.exists():
+        rescue_dir = parameters.output_dir.parent / "intermediates" / "orthogroups" / "softcore_rescue"
+        clusters, rescued_records = rescue_softcore_clusters(
+            clusters=clusters,
+            genomes=genomes,
+            proteins=proteins,
+            sequence_fasta=parameters.sequence_fasta,
+            rescue_dir=rescue_dir,
+            align_method=parameters.align_method,
+            cpus=parameters.cpus,
+            coverage_threshold=parameters.softcore_coverage_threshold,
+            single_copy_threshold=parameters.softcore_single_copy_threshold,
+            min_identity=parameters.softcore_min_identity,
+            min_coverage=parameters.softcore_min_coverage,
+            max_evalue=parameters.softcore_max_evalue,
+        )
+
     proper_clusters = {cluster_id: members for cluster_id, members in clusters.items() if len(members) > 1}
     orthogroups = build_orthogroups(proper_clusters)
     assigned = {protein_index for members in proper_clusters.values() for protein_index in members}
@@ -38,6 +57,8 @@ def run_pipeline(parameters: OrthogroupParameters) -> dict[str, object]:
     log(f"Unassigned genes: {len(unassigned)}")
 
     ensure_dir(parameters.output_dir)
+    if rescued_records:
+        write_softcore_rescued_tsv(parameters.output_dir / "SoftCore_Rescued.tsv", rescued_records)
     write_orthogroups(parameters.output_dir / "Orthogroups.txt", orthogroups, proteins)
     summary = write_summary(parameters.output_dir / "Summary.txt", orthogroups, genomes, proteins)
     singlecopy_count = write_singlecopy(parameters.output_dir / "Singlecopy.csv", orthogroups, genomes, proteins)
@@ -72,6 +93,7 @@ def run_pipeline(parameters: OrthogroupParameters) -> dict[str, object]:
         "orthogroup_count": len(orthogroups),
         "unassigned_gene_count": len(unassigned),
         "singlecopy_orthogroup_count": singlecopy_count,
+        "softcore_rescued_count": len(rescued_records),
         "benchmark_export": parameters.benchmark_export,
         "benchmark_pair_count": benchmark_pair_count,
     }
