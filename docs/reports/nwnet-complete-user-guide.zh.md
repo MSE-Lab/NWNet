@@ -21,6 +21,8 @@ Orthogroups/Summary.txt
 Orthogroups/Singlecopy.csv
 Orthogroups/UnassignedGenes.txt
 Orthogroups/Orthogroups.GeneCount.tsv
+Orthogroups/SoftCore_Rescued.tsv
+Orthogroups/OutputStats.json
 可选：Orthogroups/Benchmark/ortholog_pairs.tsv
 ```
 
@@ -1284,12 +1286,13 @@ nwnet/
     mapping.py           整数 ID 映射和序列索引输出
     small_world.py       Newman-Watts-Strogatz 小世界网络
     jobs.py              基因组对比对任务状态
+    makeup.py            Stage 1 孤立基因回补比对机制
 
   network_optimization/
     pipeline.py          第二阶段主流程
     graph_io.py          网络和映射表读写
-    base_filters.py      RBH / cutoff / GBR
-    graph_utils.py       CC、weighted degree、Jaccard
+    base_filters.py      RBH / cutoff / GBR (含 GBR_MAD 回退)
+    graph_utils.py       CC、weighted degree、2-hop Jaccard
     representatives.py   代表序列选择
     sequences.py         按 protein_index 提取序列
     meta_graph.py        CC meta-graph 和补边任务生成
@@ -1299,7 +1302,7 @@ nwnet/
     pipeline.py          第三阶段主流程
     graph_io.py          optimized network 与 clusters 读写
     louvain.py           igraph Louvain 和模块度
-    adaptive.py          adaptive inflation 决策
+    adaptive.py          拷贝数倍率驱动的 adaptive inflation 决策
     mcl_runner.py        外部 MCL 调用
     jobs.py              adaptive MCL job 状态
 
@@ -1307,6 +1310,7 @@ nwnet/
     pipeline.py          第四阶段主流程
     loader.py            genomes/proteins/clusters 读取
     summary.py           OG 排序、分类、单拷贝判断
+    rescue.py            Stage 4 SoftCore 靶向代表序列挽救机制
     writer.py            Orthogroups 输出文件写入
     benchmark.py         pairwise benchmark 导出
 ```

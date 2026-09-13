@@ -236,19 +236,24 @@ clusters.tsv 是否存在
 
 如果旧缓存来自不同网络、不同 CC 节点集合、不同边权或不同 MCL 参数，即使目录名仍然是同一个 `cc_id`，也会被判定为过期并重新运行该 job。这可以避免旧的 `clusters.tsv` 被混入当前结果，导致同一个 protein index 出现在多个 cluster 中。
 
-## Adaptive Inflation
+## Adaptive Inflation 决策机制
 
-公式：
+在 Adaptive MCL 中，为了兼顾核心单拷贝家族的完整性与多拷贝扩张家族的解析度，采用 **Louvain 模块度门禁 + 基因组平均拷贝倍率（Copy-Number Ratio, $\bar{C}$）** 协同驱动的自适应模型：
 
-```text
-I = I_max - (I_max - I_min) * sqrt(density)
-```
+1. **结构门禁**：仅在 Louvain 社区检测发现显著子群结构（$Q \ge \text{modularity\_threshold}$，默认 0.2）时触发自适应调节；若 $Q < \text{modularity\_threshold}$，直接使用保守默认 Inflation（1.20）。
+2. **力度调节**：设连通块包含 $|V|$ 个蛋白，覆盖 $N_{\text{cov}}$ 个基因组，计算平均拷贝数 $\bar{C} = \frac{|V|}{N_{\text{cov}}}$：
+   $$I(\bar{C}) = I_{\min} + (I_{\max} - I_{\min}) \times \min\left(1.0, \max\left(0.0, \frac{\bar{C} - 1.0}{C_{\text{threshold}} - 1.0}\right)\right)$$
+   - 当 $\bar{C} \le 1.0$（纯单拷贝主导）：输出最低基线 $I_{\min} = 1.20$，温和保护不拆散；
+   - 当 $\bar{C} \ge C_{\text{threshold}}$（默认 2.0，多拷贝扩张）：输出最高 $I_{\max} = 1.50$，强化切分分离旁系同源亚群；
+   - 当 $1.0 < \bar{C} < 2.0$：在 $[I_{\min}, I_{\max}]$ 之间线性插值。
 
-默认：
+默认参数：
 
 ```text
 I_min = 1.2
-I_max = 2.4
+I_max = 1.5
+modularity_threshold = 0.2
+copy_ratio_threshold = 2.0
 ```
 
 示例：

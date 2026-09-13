@@ -28,13 +28,13 @@ output/intermediates/network_optimization/optimized_network.tsv
 
 1. 读取第一部分生成的初始蛋白相似性网络。
 2. 保留第一部分的有向 hit 方向，用于真实 RBH 判断。
-3. 按 `RBH / cutoff / GBR` 生成基础网络，并在筛选后合并为无向网络。
+3. 按 `RBH / cutoff / GBR`（含 GBR_MAD 鲁棒统计回退）生成基础网络，并在筛选后合并为无向网络。
 4. 划分 connected components。
 5. 跳过过小 CC，并按 weighted degree 分层挑选代表序列。
-6. 使用代表序列做跨 CC 补边。
+6. 使用代表序列做跨 CC 补边，并应用跨 CC 权重折扣（`--cross-cc-weight-discount`）。
 7. 构建 CC meta-graph。
 8. 跳过最大的若干 meta-components，对代表序列直接连接支持的 CC pair 做 all-to-all 补边。
-9. 使用 Jaccard 对最终边权进行结构修饰。
+9. 使用 2-hop Jaccard 回退对最终边权进行结构修饰。
 10. 输出第三部分 MCL 使用的优化网络。
 
 ## 性能与内存重点
@@ -124,11 +124,15 @@ GBR：
 
 1. 先按每个蛋白到每个目标基因组的 best hit 判断真实双向 RBH。
 2. 对每个 query 蛋白，统计它所有 RBH hit 中最低的 `weight`，作为该蛋白自己的动态阈值。
-3. 如果某个蛋白没有任何 RBH，则使用它的最佳非自身 hit 加一个极小值作为阈值，因此默认不会仅凭单向 best hit 连边。
+3. 如果某个蛋白没有任何 RBH，默认启用 **MAD（Median Absolute Deviation）鲁棒统计量回退**：计算该蛋白所有出边权重的局部中位数与绝对中位差，自适应设定动态阈值；当出边样本不足时回退至最高权重加微小值。这避免了无 RBH 蛋白被一刀切清零。
 4. 保留该 query 蛋白所有 `weight >= query_threshold` 的有向边。
 5. 最后合并为无向边，重复边保留最大权重。
 
-GBR 使用 OrthoFinder 的 `ConnectAllBetterThanAnOrtholog` 思路：阈值不是全局唯一值，而是按蛋白分别决定。当前实现仍使用 NWNet 第一阶段已有的 `weight` 字段；若要更接近 OrthoFinder，可测试 `--weighting bitscore`。
+跨连通块补边折扣（`--cross-cc-weight-discount`）：
+- 跨 CC 补充边（代表序列比对及 CC-pair all-to-all 补边）引入的权重统一乘以折扣系数（默认 `0.01`），精确压制远缘旁系同源弱连接对同源簇内部拓扑的拉扯，防止 Core OG 被过度拆分。
+
+2-hop Jaccard 结构修饰：
+- 对叶子节点（度数 $\le 1$）引入 2 跳邻居回退（邻居的邻居），修复了低度数节点无法获得共享邻居拓扑加权的盲区，有效降低边缘蛋白被误并入无关大簇的风险。
 
 ## 代表序列与补边
 

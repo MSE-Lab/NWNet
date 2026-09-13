@@ -19,7 +19,8 @@ python -m nwnet run --input-dir <fasta_dir> --output-dir <output_dir>
 3. 构建小世界基因组比较网络。
 4. 对小世界网络中有连接的基因组对进行双向蛋白 hit 计算。
 5. 过滤 hit 并生成初始蛋白相似性网络。
-6. 支持并行调度与断点续接。
+6. 支持孤立未分配基因回补比对机制（`--unassigned-makeup`）：扫描未获得比对命中的孤立蛋白，全库单次检索补齐同源边。
+7. 支持并行调度与断点续接。
 
 小世界网络构建使用与 NetworkX `newman_watts_strogatz_graph` 语义一致的 Newman-Watts-Strogatz 逻辑：先构建 `k` 邻域 ring，固定原始 ring edge 列表，然后对每条原始 ring edge 以概率 `p` 尝试添加一条不重复、非 self-loop 的随机长程边。
 
@@ -219,6 +220,7 @@ nwnet/
     mapping.py           映射表与 protein_sequences.faa 输出
     small_world.py       小世界基因组网络
     jobs.py              基因组对比对任务状态
+    makeup.py            Stage 1 孤立基因回补比对机制
 ```
 
 ## 测试结果

@@ -27,10 +27,11 @@ output/Orthogroups/
 
 1. 读取第三部分 MCL 的整数 ID 聚类结果。
 2. 读取第一部分生成的 `genomes.tsv` 和 `proteins.tsv`。
-3. 将 `protein_index` 转回完整 `protein_id`。
-4. 按 cluster 大小从大到小生成稳定 OG 编号。
-5. 输出 Orthogroups、Summary、Singlecopy、UnassignedGenes、GeneCount。
-6. 可选输出 benchmark pairwise TSV。
+3. 执行 **SoftCore 靶向代表序列挽救机制**（`--softcore-rescue`）：对覆盖度在 95%~99%、单拷贝比例 $\ge 90\%$ 的 SoftCore 候选簇，提取其代表序列探针，仅针对缺失基因组中的 Unassigned 孤立基因及微型碎片簇进行轻量比对与单射贪心召回。
+4. 将 `protein_index` 转回完整 `protein_id`。
+5. 按 cluster 大小从大到小生成稳定 OG 编号。
+6. 输出 Orthogroups、Summary、Singlecopy、UnassignedGenes、GeneCount、SoftCore_Rescued.tsv 与 OutputStats.json。
+7. 可选输出 benchmark pairwise TSV。
 
 ## 屏幕输出
 
@@ -90,6 +91,7 @@ output/Orthogroups/
   Singlecopy.csv
   UnassignedGenes.txt
   Orthogroups.GeneCount.tsv
+  SoftCore_Rescued.tsv
   OutputStats.json
   Benchmark/
     ortholog_pairs.tsv
@@ -165,6 +167,22 @@ Orthogroup	genomeA	genomeB	Total
 OG0000000	1	2	3
 ```
 
+### SoftCore_Rescued.tsv
+
+当启用 `--softcore-rescue` 时输出该文件，记录所有被靶向召回并合并入高置信 Core 候选簇的蛋白序列明细。
+
+字段：
+
+```text
+cluster_id	protein_index	protein_id	genome_index	genome_id	representative_protein_index	representative_protein_id	bitscore	identity	coverage	evalue
+```
+
+说明：
+- `cluster_id`：目标聚类簇 ID。
+- `protein_id` / `genome_id`：被成功挽救的蛋白及其所属基因组。
+- `representative_protein_id`：用于识别比对的同源代表探针。
+- `bitscore` / `identity` / `coverage` / `evalue`：局部高精度比对的具体质量指标。
+
 ### Benchmark pairwise TSV
 
 默认不输出。
@@ -215,6 +233,7 @@ nwnet/
     pipeline.py          第四部分主流程
     loader.py            genomes/proteins/clusters 读取
     summary.py           OG 构建、分类、single-copy 判断
+    rescue.py            SoftCore 靶向代表序列挽救机制
     writer.py            各结果文件写出
     benchmark.py         pairwise benchmark 导出
 ```

@@ -132,6 +132,7 @@ nwnet/initial_network/
   mapping.py
   small_world.py
   jobs.py
+  makeup.py
 ```
 
 职责：
@@ -144,6 +145,7 @@ nwnet/initial_network/
 - 执行基因组对双向比对任务；小世界网络中的一条基因组连接会展开为两个有向 comparison job。
 - 使用 DIAMOND 时缓存 genome-level subject 数据库，减少双向比对中的重复建库开销。
 - 支持断点续接；复用 `hits.tsv` 前会校验 `status.json`、有向基因组对、比对方法以及过滤/权重参数，避免参数变化后误用旧结果。
+- 支持孤立基因回补比对机制（`makeup.py`）：对未获得比对命中的孤立蛋白，全库单次检索补齐同源边。
 - 合并已完成 hits 时流式写入 `initial_protein_network.tsv`，不再构造完整 `merged_hits` 列表。
 - 输出 `initial_protein_network.tsv`。
 
@@ -298,6 +300,7 @@ nwnet/orthogroups/
   loader.py
   writer.py
   summary.py
+  rescue.py
   benchmark.py
 ```
 
@@ -305,10 +308,11 @@ nwnet/orthogroups/
 
 - 读取第三部分 `clusters.tsv`。
 - 使用 `proteins.tsv` 和 `genomes.tsv` 将整数 ID 转回完整蛋白 ID。
+- 执行 SoftCore 靶向代表序列挽救（`rescue.py`）：对近核心单拷贝候选簇针对性召回缺失基因组中的 Unassigned 孤立基因与碎片簇。
 - 按 OG 大小从大到小编号。
 - 参考 OrthoFinder 习惯，主 Orthogroups 只保留多基因簇；单基因 cluster 与没有进入任何多基因簇的蛋白统一写入 `UnassignedGenes.txt`。
 - Summary、single-copy 和 gene count 矩阵只基于主 Orthogroups 统计。
-- 输出 orthogroup、summary、single-copy、unassigned genes、gene count 矩阵。
+- 输出 orthogroup、summary、single-copy、unassigned genes、gene count 矩阵以及 `SoftCore_Rescued.tsv`。
 - 可选输出 benchmark pairwise TSV。
 
 输出：
@@ -320,6 +324,7 @@ Orthogroups/
   Singlecopy.csv
   UnassignedGenes.txt
   Orthogroups.GeneCount.tsv
+  SoftCore_Rescued.tsv
   OutputStats.json
   Benchmark/
     ortholog_pairs.tsv
