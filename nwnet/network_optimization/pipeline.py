@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import replace
 from pathlib import Path
 from time import perf_counter
 
@@ -165,6 +166,13 @@ def run_pipeline(parameters: NetworkOptimizationParameters) -> dict[str, object]
     del components, component_by_id, component_sets, protein_to_cc, proteins
     release_memory()
 
+    if parameters.cross_cc_weight_discount != 1.0:
+        log(
+            "Applying cross-CC weight discount "
+            f"(factor={parameters.cross_cc_weight_discount}) to representative and CC-pair bridge edges"
+        )
+        representative_edges = apply_weight_discount(representative_edges, parameters.cross_cc_weight_discount)
+        cc_pair_edges = apply_weight_discount(cc_pair_edges, parameters.cross_cc_weight_discount)
     combined_edges = deduplicate_undirected_edges(chain_edges(base_edges, representative_edges, cc_pair_edges))
     del base_edges, representative_edges, cc_pair_edges
     release_memory()
@@ -596,6 +604,7 @@ def write_metrics(
         path,
         {
             "network_method": parameters.network_method,
+            "cross_cc_weight_discount": parameters.cross_cc_weight_discount,
             "input_edge_count": input_edge_count,
             "base_edge_count": base_edge_count,
             "base_cc_count": base_cc_count,
@@ -611,6 +620,10 @@ def write_metrics(
             "optimized_weight_max": optimized_weight_max,
         },
     )
+
+
+def apply_weight_discount(edges: list[EdgeRecord], factor: float) -> list[EdgeRecord]:
+    return [replace(edge, weight=edge.weight * factor) for edge in edges]
 
 
 def chain_edges(*edge_groups: list[WeightedEdge]):
