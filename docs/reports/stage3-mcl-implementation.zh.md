@@ -251,14 +251,39 @@ clusters.tsv 是否存在
 
 为了彻底消除 MCL 算法在局部瓶颈处机械切割导致的同源群过度碎裂（Over-split）问题，Stage 3 在各个 CC 完成聚类后引入了**事后校验与合并机制**（`--post-mcl-refinement`）：
 
-1. **拓扑连接相对强度校验**：
-   计算同一 CC 拆分出来的任意两个子簇 $C_i, C_j$ 之间的几何平均连接度：
-   $$\text{Connectivity}(C_i, C_j) = \frac{\sum_{u \in C_i, v \in C_j} w(u, v)}{\sqrt{\sum_{u, v \in C_i} w(u, v) \times \sum_{u, v \in C_j} w(u, v)}}$$
-   当 $\text{Connectivity} \ge \text{post\_mcl\_min\_connectivity}$（默认 0.50）时，判定为拓扑连续的单一实体，触发合并（Merge-Back）。
-2. **基因组重叠模式协同校验**：
-   若两子簇在物种存在性上的 Jaccard 相似度高（$\ge \text{post\_mcl\_min\_genome\_jaccard}$，默认 0.80）且连接度达到回退阈值，判定为核心家族误切并执行合并。
-3. **可审计性**：
-   所有合并事件及度量指标写入 `intermediates/mcl/adaptive/post_mcl_merges.tsv`。
+### 1. 机制设计背景
+MCL（Markov Cluster Algorithm）基于随机游走与概率转移矩阵的展开和膨胀，在图拓扑上遇到由于基因组组装质量、测序截短或序列局部变异造成的“弱瓶颈连接”时，容易进行机械式切割。在同源群推断中，**过度切分（Over-split）的代价是非对称的**——它会导致同源关系在聚类阶段永久丢失且下游无法自愈。因此，在 CC 拆分后引入事后拓扑与系统发育存在谱校验，作为防止过度切分的最后一道安全屏障。
+
+### 2. 判定准则与数学模型
+对于任意单个连通块拆分出的子簇集合 $\{C_1, C_2, \dots, C_k\}$，系统评估任意具有跨簇连接的子簇对 $(C_i, C_j)$：
+
+1. **几何平均相对拓扑连接度（Relative Topological Connectivity）**：
+   - 定义跨簇边权重之和为 $W_{\text{inter}}(C_i, C_j) = \sum_{u \in C_i, v \in C_j} w(u, v)$；
+   - 定义各自簇内边权重之和为 $W_{\text{intra}}(C_i) = \sum_{u, v \in C_i} w(u, v)$，以及 $W_{\text{intra}}(C_j)$；
+   - 计算相对连接强度：
+     $$\text{Connectivity}(C_i, C_j) = \frac{W_{\text{inter}}(C_i, C_j)}{\sqrt{\max(W_{\text{intra}}(C_i), \epsilon) \times \max(W_{\text{intra}}(C_j), \epsilon)}}$$
+   - **判定准则**：若 $\text{Connectivity}(C_i, C_j) \ge \text{post\_mcl\_min\_connectivity}$（默认 0.50），说明两子簇间的互连密度与簇内密度处于同一量级，判定为机械切分瓶颈，触发合并（Merge-Back）。
+
+2. **基因组存在谱（Phyletic Profile Jaccard Index）协同校验**：
+   - 提取两子簇分别覆盖的基因组 ID 集合 $G(C_i)$ 与 $G(C_j)$；
+   - 计算物种分布 Jaccard 相似度：
+     $$J_{\text{genome}}(C_i, C_j) = \frac{|G(C_i) \cap G(C_j)|}{|G(C_i) \cup G(C_j)|}$$
+   - **判定准则**：若两子簇在物种存在性上高度重叠（$J_{\text{genome}} \ge \text{post\_mcl\_min\_genome\_jaccard}$，默认 0.80），且跨簇连接度达到回退门槛（$\text{Connectivity} \ge 0.5 \times \text{post\_mcl\_min\_connectivity} = 0.25$），判定为同一核心家族被误切，执行合并。
+
+3. **并查集全局重构与审计**：
+   - 使用 Union-Find 数据结构对所有触发合并的子簇对执行 `union(i, j)`，完成多子簇的传递闭包合并。
+   - 合并完成后按大小和最小节点索引重新排序。
+   - 所有合并事件记录写入 `intermediates/mcl/adaptive/post_mcl_merges.tsv`。
+
+### 3. 输出文件与字段说明
+
+`intermediates/mcl/adaptive/post_mcl_merges.tsv` 字段：
+- `cc_id`：所属连通块 ID
+- `cluster_a`, `cluster_b`：被合并的两个子簇原始索引
+- `size_a`, `size_b`：两子簇的蛋白序列数量
+- `connectivity`：实测相对拓扑连接度
+- `genome_jaccard`：实测基因组存在谱 Jaccard 相似度
+- `reason`：触发合并的具体规则原因（如 `high_connectivity` 或 `genome_overlap_connectivity`）
 
 默认参数：
 
@@ -288,6 +313,7 @@ output/intermediates/mcl/
   adaptive/
     clusters.tsv
     mcl_params.json
+    post_mcl_merges.tsv
   adaptive_cc_edges/
     cc_00012.abc
   adaptive_jobs/
@@ -342,6 +368,7 @@ nwnet/
     graph_io.py          optimized_network 与 clusters 读写
     louvain.py           CC、density、igraph Louvain 和模块度
     adaptive.py          adaptive inflation 决策
+    refinement.py        Post-MCL 拓扑连接与基因组存在谱校验
     mcl_runner.py        外部 MCL 调用与输出解析
     jobs.py              adaptive MCL job 状态
 ```

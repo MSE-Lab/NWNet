@@ -245,6 +245,7 @@ nwnet/mcl/
   mcl_runner.py
   adaptive.py
   louvain.py
+  refinement.py
   jobs.py
 ```
 
@@ -257,7 +258,8 @@ nwnet/mcl/
 - 使用进度条显示 CC 决策分析，详细 CC 指标写入 `adaptive_cc_metrics.tsv`。
 - 小 CC 直接作为 cluster。
 - 大 CC 使用 igraph Louvain 计算 modularity。
-- 根据 density 计算 adaptive inflation。
+- 根据平均拷贝倍率与 modularity 计算 adaptive inflation。
+- 支持 Post-MCL 事后校验机制（`refinement.py`）：对 CC 拆分后的子簇按相对拓扑连接度与基因组存在谱进行双重回验与回滚合并（Merge-Back）。
 - 并行运行 CC-level MCL job，并向外部 MCL 传递 `-te <threads>`。
 - 支持 adaptive MCL 断点续接。
 
@@ -278,6 +280,7 @@ output/intermediates/mcl/
   adaptive/
     clusters.tsv
     mcl_params.json
+    post_mcl_merges.tsv
   adaptive_cc_edges/
     cc_00012.abc
   adaptive_jobs/

@@ -217,6 +217,7 @@ output/
       adaptive/
         clusters.tsv
         mcl_params.json
+        post_mcl_merges.tsv
       adaptive_cc_edges/
       adaptive_jobs/
       _stage_runner/
@@ -830,36 +831,45 @@ Q >= --modularity-threshold
 默认模块度阈值：
 
 ```text
---modularity-threshold 0.3
+--modularity-threshold 0.2
 ```
 
-### 9.3 自适应 inflation
+### 9.3 自适应 inflation 与 Post-MCL 事后校验
 
-公式：
+#### 9.3.1 拷贝数倍率驱动的自适应 Inflation
+Adaptive MCL 采用 **Louvain 模块度门禁 + 基因组平均拷贝倍率（$\bar{C}$）** 协同决策模型：
 
-```text
-I_base = I_max - (I_max - I_min) * sqrt(density)
-```
+设连通块包含 $|V|$ 个蛋白，覆盖 $N_{\text{cov}}$ 个基因组，计算平均拷贝数 $\bar{C} = \frac{|V|}{N_{\text{cov}}}$：
+$$I(\bar{C}) = I_{\min} + (I_{\max} - I_{\min}) \times \min\left(1.0, \max\left(0.0, \frac{\bar{C} - 1.0}{C_{\text{threshold}} - 1.0}\right)\right)$$
 
-默认：
+默认参数：
 
 ```text
 --inflation-min 1.2
---inflation-max 2.4
+--inflation-max 1.5
+--copy-number-threshold 2.0
 ```
 
 含义：
 
 ```text
-高密度子图 -> inflation 接近 1.2，避免过度切分
-低密度子图 -> inflation 接近 2.4，加强切分
+单拷贝核心主导 (C <= 1.0) -> inflation = 1.20，温和保护不拆散
+多拷贝扩张严重 (C >= 2.0) -> inflation = 1.50，强化切分分离旁系同源
+中等拷贝倍率 (1.0 < C < 2.0) -> 在 1.20 ~ 1.50 之间线性自适应插值
 ```
+
+#### 9.3.2 Post-MCL 事后拓扑与基因组分布校验机制（Refinement & Merge-Back）
+为彻底消除 MCL 算法在局部弱瓶颈处的机械切分与过度碎裂（Over-split），Stage 3 在每个 CC 聚类完成后执行事后校验：
+1. **相对拓扑连接度校验**：计算子簇对之间的几何平均相对连接强度 $\text{Connectivity}(C_i, C_j)$，当达到 `--post-mcl-min-connectivity`（默认 0.50）时触发合并；
+2. **基因组存在谱协同校验**：当物种分布 Jaccard 相似度达到 `--post-mcl-min-genome-jaccard`（默认 0.80）且保留基础连接时触发合并；
+3. **审计明细持久化**：合并记录写入 `output/intermediates/mcl/adaptive/post_mcl_merges.tsv`。
 
 ### 9.4 Adaptive MCL 输出
 
 ```text
 output/intermediates/mcl/adaptive/clusters.tsv
 output/intermediates/mcl/adaptive/mcl_params.json
+output/intermediates/mcl/adaptive/post_mcl_merges.tsv
 output/intermediates/mcl/adaptive_cc_edges/
 output/intermediates/mcl/adaptive_jobs/
 output/intermediates/mcl/_stage_runner/
@@ -1111,16 +1121,20 @@ proteinA<TAB>proteinB
 --max-meta-component-protein-count       默认 5000
 ```
 
-### 11.5 MCL 参数
+### 11.5 MCL 与 Post-MCL 参数
 
 ```text
 --mcl-mode                         global / adaptive，默认 adaptive
 --mcl-executable                   默认 mcl
 --inflation                        默认 1.2
 --min-cc-size-for-adaptive-mcl     默认 10
---modularity-threshold             默认 0.3
+--modularity-threshold             默认 0.2
 --inflation-min                    默认 1.2
---inflation-max                    默认 2.4
+--inflation-max                    默认 1.5
+--copy-number-threshold            默认 2.0
+--post-mcl-refinement              默认 true
+--post-mcl-min-connectivity        默认 0.5
+--post-mcl-min-genome-jaccard      默认 0.8
 ```
 
 ### 11.6 结果导出参数
