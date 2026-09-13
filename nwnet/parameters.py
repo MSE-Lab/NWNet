@@ -62,6 +62,7 @@ class MclParameters:
     proteins_tsv: Path | None = None
     genome_coverage_threshold: float = 0.9
     single_copy_threshold: float = 0.9
+    copy_number_threshold: float = 2.0
     cpus: int = 1
     force: bool = False
 
@@ -108,6 +109,7 @@ class PipelineParameters:
     inflation_max: float = 1.5
     genome_coverage_threshold: float = 0.9
     single_copy_threshold: float = 0.9
+    copy_number_threshold: float = 2.0
     benchmark_export: str = "none"
     keep_intermediates: bool = True
     clean_intermediates: bool = False
@@ -161,6 +163,7 @@ def add_pipeline_arguments(subparsers: argparse._SubParsersAction[argparse.Argum
     run.add_argument("--inflation-max", default=1.5, type=float, help="Maximum adaptive inflation. Default: 1.5.")
     run.add_argument("--genome-coverage-threshold", default=0.9, type=float, help="Minimum fraction of genomes a CC must cover to be considered a core family for the single-copy override. Default: 0.9.")
     run.add_argument("--single-copy-threshold", default=0.9, type=float, help="Minimum fraction of covered genomes contributing exactly one copy for the core single-copy override to trigger (skips Louvain, uses default inflation). Default: 0.9.")
+    run.add_argument("--copy-number-threshold", default=2.0, type=float, help="Average copy-number ratio per covered genome in a CC at which adaptive inflation reaches --inflation-max. Default: 2.0.")
     run.add_argument("--benchmark-export", default="none", choices=["none", "pairwise"], help="Optional benchmark export format. Default: none.")
     run.add_argument(
         "--keep-intermediates",
@@ -206,6 +209,7 @@ def pipeline_parameters_from_args(args: argparse.Namespace) -> PipelineParameter
         inflation_max=args.inflation_max,
         genome_coverage_threshold=args.genome_coverage_threshold,
         single_copy_threshold=args.single_copy_threshold,
+        copy_number_threshold=args.copy_number_threshold,
         benchmark_export=args.benchmark_export,
         keep_intermediates=True,
         clean_intermediates=args.clean_intermediates,
@@ -244,6 +248,7 @@ def mcl_parameters(parameters: PipelineParameters) -> MclParameters:
         proteins_tsv=intermediate_root / "mappings" / "proteins.tsv",
         genome_coverage_threshold=parameters.genome_coverage_threshold,
         single_copy_threshold=parameters.single_copy_threshold,
+        copy_number_threshold=parameters.copy_number_threshold,
         cpus=parameters.cpus,
         force=parameters.force,
     )

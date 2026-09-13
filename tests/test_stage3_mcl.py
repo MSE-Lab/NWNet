@@ -17,11 +17,13 @@ from nwnet.parameters import MclParameters
 
 
 class Stage3Tests(unittest.TestCase):
-    def test_adaptive_inflation_uses_density_square_root_model(self) -> None:
-        self.assertEqual(adaptive_inflation(1.0, 1.2, 2.4), 1.2)
-        self.assertEqual(adaptive_inflation(0.25, 1.2, 2.4), 1.8)
-        self.assertEqual(adaptive_inflation(0.04, 1.2, 2.4), 2.16)
-        self.assertEqual(adaptive_inflation(0.0, 1.2, 2.4), 2.4)
+    def test_adaptive_inflation_uses_copy_number_ratio_model(self) -> None:
+        self.assertEqual(adaptive_inflation(1.0, 1.2, 2.4, 2.0), 1.2)
+        self.assertEqual(adaptive_inflation(1.5, 1.2, 2.4, 2.0), 1.8)
+        self.assertEqual(adaptive_inflation(1.8, 1.2, 2.4, 2.0), 2.16)
+        self.assertEqual(adaptive_inflation(2.0, 1.2, 2.4, 2.0), 2.4)
+        self.assertEqual(adaptive_inflation(3.0, 1.2, 2.4, 2.0), 2.4)
+        self.assertEqual(adaptive_inflation(0.5, 1.2, 2.4, 2.0), 1.2)
 
     def test_density_is_unweighted(self) -> None:
         self.assertEqual(density(4, 3), 0.5)
@@ -60,33 +62,36 @@ class Stage3Tests(unittest.TestCase):
     def test_genome_coverage_metrics_clean_single_copy(self) -> None:
         # 8 genomes, each contributing exactly one protein -> full coverage, fully single-copy.
         protein_to_genome = [0, 1, 2, 3, 4, 5, 6, 7]
-        coverage_fraction, single_copy_fraction = genome_coverage_metrics(
+        coverage_fraction, single_copy_fraction, copy_number_ratio = genome_coverage_metrics(
             nodes={0, 1, 2, 3, 4, 5, 6, 7},
             protein_to_genome=protein_to_genome,
             genome_count=8,
         )
         self.assertEqual(coverage_fraction, 1.0)
         self.assertEqual(single_copy_fraction, 1.0)
+        self.assertEqual(copy_number_ratio, 1.0)
 
     def test_genome_coverage_metrics_with_expansions(self) -> None:
         # 8 genomes, 5 of which contribute 2 proteins each (paralog expansion).
         protein_to_genome = [0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 6, 7]
-        coverage_fraction, single_copy_fraction = genome_coverage_metrics(
+        coverage_fraction, single_copy_fraction, copy_number_ratio = genome_coverage_metrics(
             nodes=set(range(13)),
             protein_to_genome=protein_to_genome,
             genome_count=8,
         )
         self.assertEqual(coverage_fraction, 1.0)
         self.assertAlmostEqual(single_copy_fraction, 3 / 8)
+        self.assertAlmostEqual(copy_number_ratio, 13 / 8)
 
     def test_genome_coverage_metrics_disabled_without_mapping(self) -> None:
-        coverage_fraction, single_copy_fraction = genome_coverage_metrics(
+        coverage_fraction, single_copy_fraction, copy_number_ratio = genome_coverage_metrics(
             nodes={0, 1},
             protein_to_genome=None,
             genome_count=8,
         )
         self.assertEqual(coverage_fraction, 0.0)
         self.assertEqual(single_copy_fraction, 0.0)
+        self.assertEqual(copy_number_ratio, 1.0)
 
     def test_decision_overrides_core_single_copy_cc_without_louvain(self) -> None:
         # 10 proteins each from a distinct genome, all genomes covered, all single-copy:

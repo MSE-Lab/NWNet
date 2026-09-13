@@ -76,6 +76,7 @@ def mcl_parameters_from_json(data: dict[str, object]) -> MclParameters:
         proteins_tsv=Path(str(raw_proteins_tsv)) if raw_proteins_tsv is not None else None,
         genome_coverage_threshold=float(data.get("genome_coverage_threshold", 0.9)),
         single_copy_threshold=float(data.get("single_copy_threshold", 0.9)),
+        copy_number_threshold=float(data.get("copy_number_threshold", 2.0)),
         cpus=int(data.get("cpus", 1)),
         force=bool(data.get("force", False)),
     )

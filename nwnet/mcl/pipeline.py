@@ -430,6 +430,7 @@ def decide_large_cc_action(
         genome_count=genome_count,
         genome_coverage_threshold=parameters.genome_coverage_threshold,
         single_copy_threshold=parameters.single_copy_threshold,
+        copy_number_threshold=parameters.copy_number_threshold,
     )
 
 
@@ -495,6 +496,7 @@ def write_adaptive_cc_metrics(path: Path, decisions: list[CcMclDecision]) -> Non
             "inflation",
             "genome_coverage_fraction",
             "single_copy_fraction",
+            "copy_number_ratio",
             "mcl_action",
         ],
         (
@@ -508,6 +510,7 @@ def write_adaptive_cc_metrics(path: Path, decisions: list[CcMclDecision]) -> Non
                 f"{decision.inflation:.6g}",
                 f"{decision.genome_coverage_fraction:.6g}",
                 f"{decision.single_copy_fraction:.6g}",
+                f"{decision.copy_number_ratio:.6g}",
                 decision.mcl_action,
             ]
             for decision in decisions
@@ -536,6 +539,7 @@ def write_metrics(
             "inflation": parameters.inflation,
             "inflation_min": parameters.inflation_min,
             "inflation_max": parameters.inflation_max,
+            "copy_number_threshold": parameters.copy_number_threshold,
             "cpus": parameters.cpus,
             "skip_small_cc_count": sum(1 for decision in decisions if decision.mcl_action == "skip_small_cc"),
             "core_single_copy_override_cc_count": sum(1 for decision in decisions if decision.mcl_action == "core_single_copy_override"),
@@ -568,6 +572,7 @@ def build_adaptive_job(
             "inflation_max": parameters.inflation_max,
             "genome_coverage_threshold": parameters.genome_coverage_threshold,
             "single_copy_threshold": parameters.single_copy_threshold,
+            "copy_number_threshold": parameters.copy_number_threshold,
         },
     )
 
@@ -591,6 +596,7 @@ def build_adaptive_job_from_signature(
             "inflation_max": parameters.inflation_max,
             "genome_coverage_threshold": parameters.genome_coverage_threshold,
             "single_copy_threshold": parameters.single_copy_threshold,
+            "copy_number_threshold": parameters.copy_number_threshold,
         },
     )
 
