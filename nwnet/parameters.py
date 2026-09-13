@@ -31,7 +31,7 @@ class NetworkOptimizationParameters:
     comparison_jobs_tsv: Path | None = None
     align_method: str = "diamond"
     cpus: int = 1
-    network_method: str = "rbh"
+    network_method: str = "GBR_MAD"
     rbh_parallel_jobs: int | None = None
     min_weight: float = 0.2
     min_cc_size_for_representatives: int = 5
@@ -39,7 +39,7 @@ class NetworkOptimizationParameters:
     max_representatives: int = 5
     skip_largest_meta_components: int = 3
     max_meta_component_protein_count: int = 5000
-    cross_cc_weight_discount: float = 1.0
+    cross_cc_weight_discount: float = 0.01
     min_identity: float = 20.0
     min_coverage: float = 0.5
     max_evalue: float = 1e-5
@@ -88,7 +88,7 @@ class PipelineParameters:
     max_evalue: float = 1e-5
     weighting: str = "identity"
     force: bool = False
-    network_method: str = "rbh"
+    network_method: str = "GBR_MAD"
     rbh_parallel_jobs: int | None = None
     min_weight: float = 0.2
     min_cc_size_for_representatives: int = 5
@@ -96,7 +96,7 @@ class PipelineParameters:
     max_representatives: int = 5
     skip_largest_meta_components: int = 3
     max_meta_component_protein_count: int = 5000
-    cross_cc_weight_discount: float = 1.0
+    cross_cc_weight_discount: float = 0.01
     mcl_mode: str = "adaptive"
     mcl_executable: str = "mcl"
     inflation: float = 1.2
@@ -130,7 +130,7 @@ def add_pipeline_arguments(subparsers: argparse._SubParsersAction[argparse.Argum
     run.add_argument("--max-evalue", default=1e-5, type=float, help="Maximum e-value retained as a hit. Default: 1e-5.")
     run.add_argument("--weighting", default="identity", choices=["identity", "bitscore", "evalue"], help="Edge weighting strategy. Default: identity.")
     run.add_argument("--force", action="store_true", help="Rerun completed resumable jobs and allow reuse of an output directory with existing final results.")
-    run.add_argument("--network-method", default="rbh", type=parse_network_method, metavar="{rbh,cutoff,GBR,GBR_MAD}", help="Base network filtering method. GBR uses OrthoFinder-like dynamic query thresholds. GBR_MAD is GBR with a robust median/MAD fallback threshold for queries without any RBH (instead of zeroing out all their edges). Default: rbh.")
+    run.add_argument("--network-method", default="GBR_MAD", type=parse_network_method, metavar="{RBH,cutoff,GBR,GBR_MAD}", help="Base network filtering method. GBR uses OrthoFinder-like dynamic query thresholds. GBR_MAD is GBR with a robust median/MAD fallback threshold for queries without any RBH (instead of zeroing out all their edges). Default: GBR_MAD.")
     run.add_argument(
         "--rbh-parallel-jobs",
         default=None,
@@ -142,7 +142,7 @@ def add_pipeline_arguments(subparsers: argparse._SubParsersAction[argparse.Argum
     run.add_argument("--max-representatives", default=5, type=int, help="Maximum representatives selected from one CC. Default: 5.")
     run.add_argument("--skip-largest-meta-components", default=3, type=int, help="Skip this many largest meta-components before cross-CC all-to-all. Default: 3.")
     run.add_argument("--max-meta-component-protein-count", default=5000, type=int, help="Skip cross-CC all-to-all for meta-components larger than this. Default: 5000.")
-    run.add_argument("--cross-cc-weight-discount", default=1.0, type=float, help="Multiplicative discount applied to cross-CC bridging edges (representative and CC-pair alignment edges) before merging with the base network, to reflect their lower confidence relative to direct/paralog-free hits. 1.0 disables the discount. Default: 1.0.")
+    run.add_argument("--cross-cc-weight-discount", default=0.01, type=float, help="Multiplicative discount applied to cross-CC bridging edges (representative and CC-pair alignment edges) before merging with the base network, to reflect their lower confidence relative to direct/paralog-free hits. 1.0 disables the discount. Default: 0.01.")
     run.add_argument("--mcl-mode", default="adaptive", choices=["global", "adaptive"], help="MCL mode. Default: adaptive.")
     run.add_argument("--mcl-executable", default="mcl", help="Path or name of the MCL executable. Default: mcl.")
     run.add_argument("--inflation", default=1.2, type=float, help="Default/global MCL inflation value. Default: 1.2.")
@@ -212,9 +212,11 @@ def parse_network_method(value: str) -> str:
         return "GBR"
     if normalized == "gbr_mad":
         return "GBR_MAD"
-    if normalized in {"rbh", "cutoff"}:
+    if normalized == "rbh":
+        return "RBH"
+    if normalized == "cutoff":
         return normalized
-    raise argparse.ArgumentTypeError("network method must be one of: rbh, cutoff, GBR, GBR_MAD")
+    raise argparse.ArgumentTypeError("network method must be one of: RBH, cutoff, GBR, GBR_MAD")
 
 
 def mcl_parameters(parameters: PipelineParameters) -> MclParameters:
