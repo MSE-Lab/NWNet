@@ -14,11 +14,16 @@ from nwnet.pan import load_pan_input, run_pan_analysis, write_pan_reports
 from nwnet.parameters import (
     add_compare_arguments,
     add_pan_arguments,
+    add_phylo_arguments,
     add_pipeline_arguments,
     compare_parameters_from_args,
     pan_parameters_from_args,
+    phylo_parameters_from_args,
     pipeline_parameters_from_args,
 )
+from nwnet.phylo import ExternalToolError
+from nwnet.phylo import format_terminal_summary as phylo_format_terminal_summary
+from nwnet.phylo import run_phylo_analysis, write_phylo_reports
 from nwnet.pipeline import ExistingResultsError, run_pipeline
 
 
@@ -28,6 +33,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_pipeline_arguments(subparsers)
     add_compare_arguments(subparsers)
     add_pan_arguments(subparsers)
+    add_phylo_arguments(subparsers)
     return parser
 
 
@@ -157,6 +163,53 @@ def main(argv: list[str] | None = None) -> int:
             seed=params.seed,
         )
         print(f"Pan-genome analysis reports written to: {params.output_dir}")
+
+        return 0
+
+    if args.command == "phylo":
+        params = phylo_parameters_from_args(args)
+        if params.output_dir.exists() and not params.force:
+            if any(params.output_dir.iterdir()):
+                print(f"ERROR: Output directory {params.output_dir} already exists and is not empty. Use --force to overwrite.")
+                return 1
+
+        try:
+            data = load_pan_input(
+                params.input,
+                name=params.input.stem,
+                file_format=params.format,
+                genome_map_path=params.genome_map,
+                genome_delimiter=params.genome_delimiter,
+            )
+        except Exception as exc:
+            print(f"ERROR loading orthogroup file: {exc}")
+            return 1
+
+        try:
+            res = run_phylo_analysis(
+                data,
+                fasta_dir=params.fasta_dir,
+                output_dir=params.output_dir,
+                core_threshold=params.core_threshold,
+                max_genes=params.max_genes,
+                min_genes=params.min_genes,
+                trimal_mode=params.trimal_mode,
+                mafft_bin=params.mafft_bin,
+                trimal_bin=params.trimal_bin,
+                fasttree_bin=params.fasttree_bin,
+                threads=params.threads,
+                jobs=params.jobs,
+                keep_intermediates=params.keep_intermediates,
+                seed=params.seed,
+            )
+        except (ExternalToolError, ValueError, FileNotFoundError) as exc:
+            print(f"ERROR: {exc}")
+            return 1
+
+        print(phylo_format_terminal_summary(res))
+
+        write_phylo_reports(res, params.output_dir)
+        print(f"Phylogenetic analysis reports written to: {params.output_dir}")
 
         return 0
 

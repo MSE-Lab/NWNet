@@ -132,6 +132,28 @@ class PanParameters:
 
 
 @dataclass(frozen=True, slots=True)
+class PhyloParameters:
+    input: Path
+    fasta_dir: Path
+    output_dir: Path
+    format: str = "auto"
+    genome_map: Path | None = None
+    genome_delimiter: str = "_"
+    core_threshold: float = 0.99
+    max_genes: int | None = None
+    min_genes: int = 4
+    trimal_mode: str = "automated1"
+    mafft_bin: str = "mafft"
+    trimal_bin: str = "trimal"
+    fasttree_bin: str = "FastTree"
+    threads: int = 1
+    jobs: int = 1
+    keep_intermediates: bool = True
+    seed: int = 42
+    force: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class PipelineParameters:
     input_dir: Path
     output_dir: Path
@@ -420,6 +442,97 @@ def add_pan_arguments(subparsers: argparse._SubParsersAction[argparse.ArgumentPa
     )
 
 
+def add_phylo_arguments(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    phylo = subparsers.add_parser(
+        "phylo",
+        help="Build a simple supermatrix species tree from single-copy core orthogroups.",
+        description="Extract single-copy core orthogroup sequences, align each with mafft, trim with trimAl, "
+        "concatenate the trimmed alignments into a supermatrix, and build a tree with FastTree.",
+    )
+    phylo.set_defaults(command="phylo")
+    phylo.add_argument(
+        "-i",
+        "--input",
+        required=True,
+        type=Path,
+        help="Path to orthogroups result (directory or file: Orthogroups.txt, Orthogroups.tsv, or two-column tsv).",
+    )
+    phylo.add_argument(
+        "--fasta-dir",
+        required=True,
+        type=Path,
+        help="Directory containing the original per-genome protein (or nucleotide) FASTA files referenced by the orthogroup file.",
+    )
+    phylo.add_argument(
+        "-o",
+        "--output-dir",
+        required=True,
+        type=Path,
+        help="Directory to write phylogenetic analysis outputs (supermatrix.fasta, tree.nwk, partitions.txt, report.md, summary.json).",
+    )
+    phylo.add_argument(
+        "--format",
+        default="auto",
+        choices=["auto", "txt", "nwnet_txt", "orthofinder_tsv", "two_column_tsv"],
+        help="File format of the input. Default: auto.",
+    )
+    phylo.add_argument(
+        "--genome-map",
+        default=None,
+        type=Path,
+        help="Optional gene_id -> genome two-column TSV, overriding automatic genome inference.",
+    )
+    phylo.add_argument(
+        "--genome-delimiter",
+        default="_",
+        help="Delimiter used to infer genome name from gene id prefix when --genome-map is not given "
+        "(ignored for orthofinder_tsv format, where genome names come from column headers). Default: '_'.",
+    )
+    phylo.add_argument(
+        "--core-threshold",
+        default=0.99,
+        type=float,
+        help="Minimum genome presence ratio for Core classification, used to derive single-copy core orthogroups. Default: 0.99.",
+    )
+    phylo.add_argument(
+        "--max-genes",
+        default=None,
+        type=int,
+        help="Maximum number of single-copy core orthogroups to use for the supermatrix (random subsample if exceeded). Default: use all.",
+    )
+    phylo.add_argument(
+        "--min-genes",
+        default=4,
+        type=int,
+        help="Minimum number of usable single-copy core orthogroups required to build the supermatrix. Default: 4.",
+    )
+    phylo.add_argument(
+        "--trimal-mode",
+        default="automated1",
+        choices=["automated1", "gappyout", "strict", "strictplus", "nogaps", "noallgaps"],
+        help="trimAl trimming mode applied to each single-gene alignment. Default: automated1.",
+    )
+    phylo.add_argument("--mafft-bin", default="mafft", help="Path to the mafft executable, or bare command name if on PATH. Default: mafft.")
+    phylo.add_argument("--trimal-bin", default="trimal", help="Path to the trimal executable, or bare command name if on PATH. Default: trimal.")
+    phylo.add_argument("--fasttree-bin", default="FastTree", help="Path to the FastTree executable, or bare command name if on PATH. Default: FastTree.")
+    phylo.add_argument("--threads", default=1, type=int, help="Threads passed to mafft for each single-gene alignment (mafft --thread). Default: 1.")
+    phylo.add_argument("--jobs", default=1, type=int, help="Number of single-gene alignment/trimming jobs to run concurrently. Default: 1.")
+    phylo.add_argument(
+        "--keep-intermediates",
+        dest="keep_intermediates",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Keep per-gene raw/aligned/trimmed FASTA files under <output-dir>/gene_alignments/ for QC. Default: true.",
+    )
+    phylo.add_argument("--seed", default=42, type=int, help="Random seed used when --max-genes triggers subsampling of single-copy core orthogroups. Default: 42.")
+    phylo.add_argument(
+        "-f",
+        "--force",
+        action="store_true",
+        help="Overwrite existing output directory if it already exists.",
+    )
+
+
 def add_compare_arguments(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     compare = subparsers.add_parser(
         "compare",
@@ -493,6 +606,29 @@ def add_compare_arguments(subparsers: argparse._SubParsersAction[argparse.Argume
         "--force",
         action="store_true",
         help="Overwrite existing output directory if it already exists.",
+    )
+
+
+def phylo_parameters_from_args(args: argparse.Namespace) -> PhyloParameters:
+    return PhyloParameters(
+        input=args.input,
+        fasta_dir=args.fasta_dir,
+        output_dir=args.output_dir,
+        format=args.format,
+        genome_map=args.genome_map,
+        genome_delimiter=args.genome_delimiter,
+        core_threshold=args.core_threshold,
+        max_genes=args.max_genes,
+        min_genes=args.min_genes,
+        trimal_mode=args.trimal_mode,
+        mafft_bin=args.mafft_bin,
+        trimal_bin=args.trimal_bin,
+        fasttree_bin=args.fasttree_bin,
+        threads=args.threads,
+        jobs=args.jobs,
+        keep_intermediates=args.keep_intermediates,
+        seed=args.seed,
+        force=args.force,
     )
 
 

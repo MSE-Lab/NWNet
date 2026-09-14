@@ -78,6 +78,7 @@ NWNet 命令行采用子命令组织：
 nwnet run       完整流程：输入蛋白 FASTA，输出 orthogroup 同源簇结果
 nwnet compare   比较两组聚类（Orthogroups）结果之间的一致性与差异
 nwnet pan       对单个聚类结果做泛基因组结构分析（Core/SoftCore/Shell/Cloud、累积曲线、可视化）
+nwnet phylo     基于单拷贝核心基因构建简单的 supermatrix 物种树（mafft + trimAl + FastTree）
 ```
 
 ## 三、基本运行命令
@@ -1528,7 +1529,91 @@ plots/private_genes_per_genome.png  每基因组私有基因数量柱状图
 docs/reports/nwnet-pan-user-guide.zh.md
 ```
 
-## 十八、当前测试状态
+## 十八、phylo 子命令：基于单拷贝核心基因的 supermatrix 物种树
+
+`nwnet phylo` 用于基于 single-copy core 直系同源基因构建一棵简单的 supermatrix 物种树，流程编排设计上刻意保持简单，不重新实现比对/建树算法，而是依次调用成熟的第三方工具完成核心步骤：
+
+```text
+1. 复用 pan 模块的逻辑，从 Orthogroups 结果中筛选出 single-copy core 直系同源基因；
+2. 对每个基因，用 mafft 做多序列比对；
+3. 用 trimAl 对比对结果做质量修剪；
+4. 将所有修剪后的单基因比对按基因组名首尾串联成一个 supermatrix；
+5. 用 FastTree 对 supermatrix 建一棵近似最大似然树，输出 Newick 格式。
+```
+
+相关代码：
+
+```text
+nwnet/parameters.py      add_phylo_arguments / PhyloParameters
+nwnet/cli.py              phylo 子命令执行入口
+nwnet/phylo/loader.py     基因序列加载、single-copy 核心基因筛选、氨基酸/核苷酸类型检测
+nwnet/phylo/external.py   外部工具（mafft/trimAl/FastTree）查找与 subprocess 执行封装
+nwnet/phylo/align.py      mafft 比对封装
+nwnet/phylo/trim.py       trimAl 修剪封装
+nwnet/phylo/concat.py     多基因比对拼接为 supermatrix，含 partition 信息
+nwnet/phylo/tree.py       FastTree 建树封装
+nwnet/phylo/report.py     编排全流程、终端摘要 / Markdown 报告 / JSON 导出
+```
+
+### 18.1 依赖说明
+
+`mafft`、`trimAl`、`FastTree` 均为外部命令行工具，不通过 pip 安装，需要用户自行安装（如通过 conda：`conda install -c bioconda mafft trimal fasttree`），并确保其在 `PATH` 中，或通过 `--mafft-bin`/`--trimal-bin`/`--fasttree-bin` 显式指定可执行文件路径。启动时会先检测这三个工具是否可用，缺失时会给出清晰报错而不是等到中途才失败。
+
+### 18.2 基本用法
+
+```bash
+nwnet phylo \
+    -i path/to/orthogroups_result \
+    --fasta-dir path/to/genome_fasta_dir \
+    -o ./phylo_report
+```
+
+其中 `--fasta-dir` 是原始蛋白（或核酸）FASTA 所在目录（即 `nwnet run` 的输入目录格式：每个基因组一个 FASTA 文件），用于提取 single-copy core 基因的实际序列。
+
+### 18.3 主要参数
+
+```text
+-i, --input              Orthogroups 结果路径（文件或目录），必需
+--fasta-dir              原始基因组蛋白/核酸 FASTA 所在目录，必需
+-o, --output-dir         报告与结果输出目录，必需
+--format                 auto / txt / nwnet_txt / orthofinder_tsv / two_column_tsv，默认 auto
+--genome-map             可选的 gene_id<TAB>genome 两列映射文件，优先于自动推断
+--genome-delimiter       自动推断基因组前缀时尝试的分隔符，默认 "_"
+--core-threshold         用于判定 single-copy core 的 Core 分类阈值，默认 0.99
+--max-genes              用于建树的 single-copy core 基因数量上限（超出则随机抽样），默认不限制
+--min-genes              建树所需的最少可用 single-copy core 基因数，默认 4（不足则报错）
+--trimal-mode            trimAl 修剪模式（automated1/gappyout/strict/strictplus/nogaps/noallgaps），默认 automated1
+--mafft-bin              mafft 可执行文件路径或命令名，默认 mafft
+--trimal-bin             trimal 可执行文件路径或命令名，默认 trimal
+--fasttree-bin           FastTree 可执行文件路径或命令名，默认 FastTree
+--threads                传给 mafft 的线程数（mafft --thread），默认 1
+--jobs                   并行处理的单基因比对/修剪任务数，默认 1
+--keep-intermediates / --no-keep-intermediates   是否保留每个基因的原始/比对/修剪中间文件，默认保留
+--seed                   --max-genes 触发随机抽样时使用的随机种子，默认 42
+-f, --force              输出目录已存在且非空时强制覆盖
+```
+
+### 18.4 输出内容
+
+```text
+终端摘要                     始终打印
+report.md                    完整 Markdown 报告（含建树使用的基因数、supermatrix 长度、Newick 树文本等）
+summary.json                 结构化摘要，便于脚本解析
+supermatrix.fasta             拼接后的 supermatrix（每个基因组一条序列）
+partitions.txt                各基因在 supermatrix 中的坐标区间（orthogroup、start、end、length）
+tree.nwk                      FastTree 输出的 Newick 格式物种树
+gene_alignments/               每个基因的原始/比对/修剪 FASTA 文件（--keep-intermediates 时生成，便于排查某个基因比对质量问题）
+```
+
+### 18.5 设计取舍
+
+```text
+1. 仅要求 single-copy core 基因在所有基因组中都恰好存在 1 份拷贝（100% 覆盖），不接受部分缺失后用 gap 填充，以避免 supermatrix 出现大段 gap 影响树的准确性；
+2. 不做模型选择、bootstrap 支持率检验、多基因树一致性分析等复杂功能，只做“比对 -> 修剪 -> 拼接 -> 建树”这条最短路径；
+3. 如果后续需要更严谨的系统发育分析（如调用 iqtree/raxml、支持率检验、物种树/基因树协调等），计划用单独的子程序实现，不在 phylo 范围内继续叠加复杂度。
+```
+
+## 十九、当前测试状态
 
 当前单元测试命令：
 
@@ -1539,6 +1624,8 @@ python -m unittest discover -s tests -v
 当前测试结果：
 
 ```text
-Ran 104 tests
+Ran 125 tests
 OK
 ```
+
+> 说明：`nwnet phylo` 的端到端集成测试依赖真实的 `mafft`/`trimal`/`FastTree` 可执行文件；若测试环境的 `PATH` 中未安装这些工具，该测试会自动跳过（不计入失败）。
