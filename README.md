@@ -1522,6 +1522,12 @@ plots/private_genes_per_genome.png  每基因组私有基因数量柱状图
 
 以上文件均在指定 `-o/--output-dir` 时生成；`--plots none` 可跳过所有绘图，仅生成文本/表格类报告。
 
+详细说明参见：
+
+```text
+docs/reports/nwnet-pan-user-guide.zh.md
+```
+
 ## 十八、当前测试状态
 
 当前单元测试命令：
