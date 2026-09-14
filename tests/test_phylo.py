@@ -114,7 +114,7 @@ class TestPhyloLoader(unittest.TestCase):
         sequences = {"G1_0": "MKV", "G2_0": "MKL"}  # OG1 sequences missing
         records, skipped = extract_gene_records(data, ["OG0", "OG1"], sequences)
         self.assertIn("OG0", records)
-        self.assertEqual(records["OG0"], {"G1": "MKV", "G2": "MKL"})
+        self.assertEqual(records["OG0"], {"G1_0": "MKV", "G2_0": "MKL"})
         self.assertEqual(skipped, ["OG1"])
 
     def test_detect_alphabet_protein_vs_nucleotide(self) -> None:

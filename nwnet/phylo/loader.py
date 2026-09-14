@@ -72,7 +72,12 @@ def extract_gene_records(
     cluster_ids: list[str],
     sequences: dict[str, str],
 ) -> tuple[dict[str, dict[str, str]], list[str]]:
-    """Build per-orthogroup {genome_id -> sequence} maps for the given cluster IDs.
+    """Build per-orthogroup {gene_id -> sequence} maps for the given cluster IDs.
+
+    Original gene IDs (not genome IDs) are kept as the record keys so that raw
+    FASTA files and alignments remain traceable back to the source genes; the
+    gene_id -> genome_id mapping is only applied later, when concatenating the
+    trimmed alignments into the final supermatrix.
 
     Returns (records, skipped_cluster_ids). A cluster is skipped if any of its
     genes cannot be found in `sequences` (e.g. sequence FASTA does not match
@@ -82,7 +87,8 @@ def extract_gene_records(
     skipped: list[str] = []
     for cid in cluster_ids:
         genes = data.cluster_set.clusters.get(cid, [])
-        per_genome: dict[str, str] = {}
+        per_gene: dict[str, str] = {}
+        genomes_seen: set[str] = set()
         ok = True
         for gene in genes:
             genome = data.gene_to_genome.get(gene)
@@ -90,9 +96,10 @@ def extract_gene_records(
             if genome is None or seq is None:
                 ok = False
                 break
-            per_genome[genome] = seq
-        if not ok or len(per_genome) != len(data.genomes):
+            per_gene[gene] = seq
+            genomes_seen.add(genome)
+        if not ok or len(genomes_seen) != len(data.genomes) or len(per_gene) != len(data.genomes):
             skipped.append(cid)
             continue
-        records[cid] = per_genome
+        records[cid] = per_gene
     return records, skipped

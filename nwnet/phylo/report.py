@@ -168,7 +168,9 @@ def run_phylo_analysis(
         )
 
     stage("Phylo: concatenating supermatrix")
-    supermatrix, partitions = concatenate_alignments(trimmed_alignments, data.genomes)
+    supermatrix, partitions = concatenate_alignments(
+        trimmed_alignments, data.genomes, gene_to_genome=data.gene_to_genome
+    )
     supermatrix_length = len(next(iter(supermatrix.values()))) if supermatrix else 0
     log(f"Supermatrix length: {supermatrix_length} columns ({len(trimmed_alignments)} genes)")
 

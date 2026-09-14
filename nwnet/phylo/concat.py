@@ -22,10 +22,16 @@ def parse_alignment(path: Path) -> dict[str, str]:
 def concatenate_alignments(
     alignments: dict[str, dict[str, str]],
     genomes: list[str],
+    gene_to_genome: dict[str, str] | None = None,
 ) -> tuple[dict[str, str], list[GenePartition]]:
     """Concatenate per-orthogroup alignments into a single supermatrix.
 
-    `alignments` maps cluster_id -> {genome -> aligned_sequence}. Genomes
+    `alignments` maps cluster_id -> {header -> aligned_sequence}. By default
+    (`gene_to_genome=None`) headers are assumed to already be genome IDs, for
+    backward compatibility. When `gene_to_genome` is provided, headers are
+    treated as original gene IDs and are translated to genome IDs here -
+    i.e. the gene-ID -> genome-ID collapse only happens at this final
+    concatenation step, not earlier during alignment/trimming. Genomes
     missing from a given alignment are padded with gap ('-') characters of
     that alignment's length. Cluster IDs are processed in sorted order for
     reproducibility.
@@ -35,7 +41,14 @@ def concatenate_alignments(
     offset = 0
 
     for cid in sorted(alignments.keys()):
-        per_genome = alignments[cid]
+        per_header = alignments[cid]
+        if gene_to_genome is not None:
+            per_genome: dict[str, str] = {}
+            for header, seq in per_header.items():
+                genome = gene_to_genome.get(header, header)
+                per_genome[genome] = seq
+        else:
+            per_genome = per_header
         lengths = {len(seq) for seq in per_genome.values()}
         if len(lengths) != 1:
             raise ValueError(f"Alignment for orthogroup '{cid}' has inconsistent sequence lengths: {lengths}")
