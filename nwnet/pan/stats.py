@@ -12,17 +12,24 @@ class ClusterClassification:
     softcore: list[str] = field(default_factory=list)
     shell: list[str] = field(default_factory=list)
     cloud: list[str] = field(default_factory=list)
+    _category_map: dict[str, str] | None = field(default=None, repr=False, compare=False)
 
-    def category_of(self, cluster_id: str) -> str | None:
+    def _build_category_map(self) -> dict[str, str]:
+        mapping: dict[str, str] = {}
         for cat, ids in (
             ("Core", self.core),
             ("SoftCore", self.softcore),
             ("Shell", self.shell),
             ("Cloud", self.cloud),
         ):
-            if cluster_id in ids:
-                return cat
-        return None
+            for cid in ids:
+                mapping[cid] = cat
+        return mapping
+
+    def category_of(self, cluster_id: str) -> str | None:
+        if self._category_map is None:
+            self._category_map = self._build_category_map()
+        return self._category_map.get(cluster_id)
 
 
 @dataclass(slots=True)
