@@ -1,8 +1,20 @@
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 
-from nwnet.parameters import add_pipeline_arguments, pipeline_parameters_from_args
+from nwnet.compare import (
+    format_terminal_summary,
+    load_cluster_set,
+    run_comparison,
+    write_comparison_reports,
+)
+from nwnet.parameters import (
+    add_compare_arguments,
+    add_pipeline_arguments,
+    compare_parameters_from_args,
+    pipeline_parameters_from_args,
+)
 from nwnet.pipeline import ExistingResultsError, run_pipeline
 
 
@@ -10,6 +22,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="nwnet", description="NWNet orthogroup inference pipeline")
     subparsers = parser.add_subparsers(dest="command", required=True)
     add_pipeline_arguments(subparsers)
+    add_compare_arguments(subparsers)
     return parser
 
 
@@ -51,6 +64,36 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Orthogroups: {orthogroup_summary['orthogroup_count']}")
         print(f"Unassigned genes: {orthogroup_summary['unassigned_gene_count']}")
         print(f"Single-copy OGs: {orthogroup_summary['singlecopy_orthogroup_count']}")
+        return 0
+
+    if args.command == "compare":
+        params = compare_parameters_from_args(args)
+        if params.output_dir is not None and params.output_dir.exists() and not params.force:
+            if any(params.output_dir.iterdir()):
+                print(f"ERROR: Output directory {params.output_dir} already exists and is not empty. Use --force to overwrite.")
+                return 1
+
+        try:
+            set_a = load_cluster_set(params.input_a, name=params.name_a, file_format=params.format_a)
+            set_b = load_cluster_set(params.input_b, name=params.name_b, file_format=params.format_b)
+        except Exception as exc:
+            print(f"ERROR loading orthogroup files: {exc}")
+            return 1
+
+        res = run_comparison(
+            set_a=set_a,
+            set_b=set_b,
+            unassigned_mode=params.unassigned_mode,
+            min_split_genes=params.min_split_genes,
+            min_split_ratio=params.min_split_ratio,
+        )
+
+        print(format_terminal_summary(res))
+
+        if params.output_dir is not None:
+            write_comparison_reports(res, params.output_dir)
+            print(f"Detailed comparison reports written to: {params.output_dir}")
+
         return 0
 
     parser.error(f"Unknown command: {args.command}")

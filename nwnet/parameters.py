@@ -89,6 +89,21 @@ class OrthogroupParameters:
 
 
 @dataclass(frozen=True, slots=True)
+class CompareParameters:
+    input_a: Path
+    input_b: Path
+    output_dir: Path | None = None
+    name_a: str = "Dataset_A"
+    name_b: str = "Dataset_B"
+    format_a: str = "auto"
+    format_b: str = "auto"
+    unassigned_mode: str = "ignore"
+    min_split_genes: int = 2
+    min_split_ratio: float = 0.1
+    force: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class PipelineParameters:
     input_dir: Path
     output_dir: Path
@@ -251,6 +266,98 @@ def add_pipeline_arguments(subparsers: argparse._SubParsersAction[argparse.Argum
         "--clean-intermediates",
         action="store_true",
         help="Remove <output-dir>/intermediates after a successful full pipeline run. Default: false.",
+    )
+
+
+def add_compare_arguments(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    compare = subparsers.add_parser(
+        "compare",
+        help="Compare two orthogroup clustering results (e.g. NWNet vs OrthoFinder).",
+        description="Calculate partition agreement metrics (ARI, AMI, NMI, FMI, V-measure), Jaccard overlap, and detect split/merge events between two clustering outputs.",
+    )
+    compare.set_defaults(command="compare")
+    compare.add_argument(
+        "-a",
+        "--input-a",
+        required=True,
+        type=Path,
+        help="Path to first orthogroups result (directory or file: Orthogroups.txt, Orthogroups.tsv, or two-column tsv).",
+    )
+    compare.add_argument(
+        "-b",
+        "--input-b",
+        required=True,
+        type=Path,
+        help="Path to second orthogroups result (directory or file: Orthogroups.txt, Orthogroups.tsv, or two-column tsv).",
+    )
+    compare.add_argument(
+        "-o",
+        "--output-dir",
+        default=None,
+        type=Path,
+        help="Directory to write detailed comparison reports (report.md, summary.json, and tsv files). If omitted, summary is printed to terminal only.",
+    )
+    compare.add_argument(
+        "--name-a",
+        default="Dataset_A",
+        help="Display name for dataset A. Default: Dataset_A.",
+    )
+    compare.add_argument(
+        "--name-b",
+        default="Dataset_B",
+        help="Display name for dataset B. Default: Dataset_B.",
+    )
+    compare.add_argument(
+        "--format-a",
+        default="auto",
+        choices=["auto", "txt", "nwnet_txt", "orthofinder_tsv", "two_column_tsv"],
+        help="File format of dataset A. Default: auto.",
+    )
+    compare.add_argument(
+        "--format-b",
+        default="auto",
+        choices=["auto", "txt", "nwnet_txt", "orthofinder_tsv", "two_column_tsv"],
+        help="File format of dataset B. Default: auto.",
+    )
+    compare.add_argument(
+        "--unassigned-mode",
+        default="ignore",
+        choices=["ignore", "singleton"],
+        help="How to evaluate genes present in only one dataset. 'ignore' evaluates common intersection; 'singleton' treats unassigned genes as singletons. Default: ignore.",
+    )
+    compare.add_argument(
+        "--min-split-genes",
+        default=2,
+        type=int,
+        help="Minimum overlapping gene count to report a split or merge event component. Default: 2.",
+    )
+    compare.add_argument(
+        "--min-split-ratio",
+        default=0.1,
+        type=float,
+        help="Minimum overlapping fraction to report a split or merge event component. Default: 0.1.",
+    )
+    compare.add_argument(
+        "-f",
+        "--force",
+        action="store_true",
+        help="Overwrite existing output directory if it already exists.",
+    )
+
+
+def compare_parameters_from_args(args: argparse.Namespace) -> CompareParameters:
+    return CompareParameters(
+        input_a=args.input_a,
+        input_b=args.input_b,
+        output_dir=args.output_dir,
+        name_a=args.name_a,
+        name_b=args.name_b,
+        format_a=args.format_a,
+        format_b=args.format_b,
+        unassigned_mode=args.unassigned_mode,
+        min_split_genes=args.min_split_genes,
+        min_split_ratio=args.min_split_ratio,
+        force=args.force,
     )
 
 
