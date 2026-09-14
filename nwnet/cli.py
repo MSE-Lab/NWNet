@@ -9,6 +9,7 @@ from nwnet.compare import (
     run_comparison,
     write_comparison_reports,
 )
+from nwnet.core.progress import log, stage
 from nwnet.pan import format_terminal_summary as pan_format_terminal_summary
 from nwnet.pan import load_pan_input, run_pan_analysis, write_pan_reports
 from nwnet.parameters import (
@@ -173,6 +174,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"ERROR: Output directory {params.output_dir} already exists and is not empty. Use --force to overwrite.")
                 return 1
 
+        stage("Phylo: loading orthogroup input")
         try:
             data = load_pan_input(
                 params.input,
@@ -184,6 +186,7 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as exc:
             print(f"ERROR loading orthogroup file: {exc}")
             return 1
+        log(f"Loaded {len(data.genomes)} genomes from {params.input}")
 
         try:
             res = run_phylo_analysis(

@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from nwnet.core.progress import log, progress_bar, stage
 from nwnet.pan.loader import PanGenomeData
 from nwnet.pan.stats import compute_pan_stats
 from nwnet.phylo.align import run_mafft, write_fasta
@@ -84,13 +85,19 @@ def run_phylo_analysis(
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
+    stage("Phylo: checking external tools")
     # Validate the external tools are available up-front so failures happen fast.
     resolved_mafft = find_executable("mafft", mafft_bin)
     resolved_trimal = find_executable("trimal", trimal_bin)
     resolved_fasttree = find_executable("FastTree", fasttree_bin)
+    log(f"mafft: {resolved_mafft}")
+    log(f"trimal: {resolved_trimal}")
+    log(f"FastTree: {resolved_fasttree}")
 
+    stage("Phylo: selecting single-copy core genes")
     stats = compute_pan_stats(data, core_threshold=core_threshold)
     single_copy_core = stats.single_copy_core
+    log(f"Single-copy core orthogroups found: {len(single_copy_core)}")
     if len(single_copy_core) < min_genes:
         raise ValueError(
             f"Only {len(single_copy_core)} single-copy core orthogroup(s) found (with core_threshold="
@@ -99,8 +106,11 @@ def run_phylo_analysis(
         )
 
     selected_ids = select_single_copy_genes(single_copy_core, max_genes=max_genes, seed=seed)
+    log(f"Selected {len(selected_ids)} orthogroup(s) for tree building")
 
+    stage("Phylo: loading gene sequences")
     sequences = load_gene_sequences(fasta_dir)
+    log(f"Loaded {len(sequences)} gene sequences from {fasta_dir}")
     records, skipped_missing = extract_gene_records(data, selected_ids, sequences)
     usable_ids = sorted(records.keys())
     if len(usable_ids) < min_genes:
@@ -111,6 +121,7 @@ def run_phylo_analysis(
         )
 
     alphabet = detect_alphabet(sequences)
+    log(f"Detected sequence type: {'nucleotide' if alphabet.is_nucleotide else 'protein'}")
 
     work_dir = output_dir / "gene_alignments"
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -118,7 +129,11 @@ def run_phylo_analysis(
     trimmed_alignments: dict[str, dict[str, str]] = {}
     failed: list[str] = []
 
+    stage(f"Phylo: aligning and trimming {len(usable_ids)} single-copy orthogroups")
     max_workers = max(1, jobs)
+    total = len(usable_ids)
+    completed = 0
+    progress_bar("Gene alignment/trimming", completed, total)
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         futures = {
             executor.submit(
@@ -139,6 +154,11 @@ def run_phylo_analysis(
                 failed.append(cid)
             else:
                 trimmed_alignments[cid] = trimmed
+            completed += 1
+            progress_bar("Gene alignment/trimming", completed, total)
+
+    if failed:
+        log(f"{len(failed)} orthogroup(s) failed during alignment/trimming")
 
     if len(trimmed_alignments) < min_genes:
         raise ValueError(
@@ -147,8 +167,10 @@ def run_phylo_analysis(
             f"{len(failed)} orthogroup(s) failed during alignment/trimming."
         )
 
+    stage("Phylo: concatenating supermatrix")
     supermatrix, partitions = concatenate_alignments(trimmed_alignments, data.genomes)
     supermatrix_length = len(next(iter(supermatrix.values()))) if supermatrix else 0
+    log(f"Supermatrix length: {supermatrix_length} columns ({len(trimmed_alignments)} genes)")
 
     supermatrix_path = output_dir / "supermatrix.fasta"
     write_fasta(supermatrix, supermatrix_path)
@@ -158,6 +180,7 @@ def run_phylo_analysis(
         for part in partitions:
             fh.write(f"{part.cluster_id}\t{part.start}\t{part.end}\t{part.length}\n")
 
+    stage("Phylo: building tree with FastTree")
     tree_path = output_dir / "tree.nwk"
     run_fasttree(
         supermatrix_path,
@@ -166,6 +189,7 @@ def run_phylo_analysis(
         is_nucleotide=alphabet.is_nucleotide,
     )
     tree_newick = tree_path.read_text(encoding="utf-8").strip()
+    log(f"Tree written to {tree_path}")
 
     if not keep_intermediates:
         shutil.rmtree(work_dir, ignore_errors=True)
