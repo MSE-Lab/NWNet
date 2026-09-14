@@ -1613,6 +1613,12 @@ gene_alignments/               每个基因的原始/比对/修剪 FASTA 文件�
 3. 如果后续需要更严谨的系统发育分析（如调用 iqtree/raxml、支持率检验、物种树/基因树协调等），计划用单独的子程序实现，不在 phylo 范围内继续叠加复杂度。
 ```
 
+详细说明参见：
+
+```text
+docs/reports/nwnet-phylo-user-guide.zh.md
+```
+
 ## 十九、当前测试状态
 
 当前单元测试命令：
