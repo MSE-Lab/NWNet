@@ -10,6 +10,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 from nwnet.pan.curve import CoreGenomeFit, HeapsFit, RarefactionCurve
+from nwnet.pan.ordination import OrdinationResult
 from nwnet.pan.stats import PanStatsResult
 
 
@@ -119,6 +120,35 @@ def plot_private_genes(stats: PanStatsResult, output_path: Path, fmt: str = "png
     ax.set_xlabel("Private genes (genome-specific orthogroups)")
     ax.set_title("Private Genes per Genome")
     ax.invert_yaxis()
+    fig.tight_layout()
+    fig.savefig(output_path.with_suffix(f".{fmt}"), dpi=150)
+    plt.close(fig)
+
+
+def plot_ordination(result: OrdinationResult, output_path: Path, fmt: str = "png") -> None:
+    coords = result.coordinates
+    genomes = result.genomes
+    if not coords or len(coords[0]) < 2:
+        return
+
+    xs = [c[0] for c in coords]
+    ys = [c[1] for c in coords]
+
+    fig, ax = plt.subplots(figsize=(7, 6))
+    ax.scatter(xs, ys, color="#1f77b4", s=60, alpha=0.8)
+    for x, y, genome in zip(xs, ys, genomes):
+        ax.annotate(genome, (x, y), fontsize=7, xytext=(3, 3), textcoords="offset points")
+
+    var1 = result.explained_variance_ratio[0] * 100 if len(result.explained_variance_ratio) > 0 else 0.0
+    var2 = result.explained_variance_ratio[1] * 100 if len(result.explained_variance_ratio) > 1 else 0.0
+    ax.set_xlabel(f"{result.method} 1 ({var1:.1f}%)")
+    ax.set_ylabel(f"{result.method} 2 ({var2:.1f}%)")
+    title = f"{result.method} of Gene Presence/Absence"
+    if result.distance_metric:
+        title += f" ({result.distance_metric} distance)"
+    ax.set_title(title)
+    ax.axhline(0, color="grey", linewidth=0.5)
+    ax.axvline(0, color="grey", linewidth=0.5)
     fig.tight_layout()
     fig.savefig(output_path.with_suffix(f".{fmt}"), dpi=150)
     plt.close(fig)

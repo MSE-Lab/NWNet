@@ -19,7 +19,8 @@
 nwnet/pan/loader.py    输入文件解析、基因组归属推断/映射
 nwnet/pan/stats.py     Core/SoftCore/Shell/Cloud 分类、单拷贝核心、基因组级统计、大小分布
 nwnet/pan/curve.py     稀释曲线（Rarefaction Curve）计算 + Heaps 定律拟合
-nwnet/pan/plot.py      稀释曲线图、分类饼图/柱状图、大小分布图、存在/缺失热图、Private 基因柱状图
+nwnet/pan/plot.py      稀释曲线图、分类饼图/柱状图、大小分布图、存在/缺失热图、Private 基因柱状图、PCA/MDS 散点图
+nwnet/pan/ordination.py PCA（主成分分析）与经典 MDS/PCoA，基于基因存在/缺失矩阵对基因组做降维聚类
 nwnet/pan/report.py    终端摘要 / Markdown 报告 / JSON / CSV / TSV 导出
 ```
 
@@ -50,9 +51,13 @@ nwnet pan \
 | `--bootstrap-saturation` / `--no-bootstrap-saturation` | - | 否 | `True` | 是否通过对稀释曲线置换样本进行 bootstrap 重采样，估计 Heaps 拟合参数、外推泛基因组规模及渐近核心基因组规模的置信区间 |
 | `--bootstrap-n` | - | 否 | `200` | bootstrap 重采样次数（设为 `0` 可关闭该估计） |
 | `--extrapolation-factor` | - | 否 | `2.0` | 外推泛基因组规模时相对当前基因组数量的倍数（如 `2.0` 表示外推到 2 倍基因组数量时的预测规模） |
+| `--pca` / `--no-pca` | - | 否 | `True` | 是否对基因存在/缺失矩阵做 PCA，以基因组为样本、直系同源群为特征，用于观察基因内容层面的基因组聚类/分群 |
+| `--mds` / `--no-mds` | - | 否 | `True` | 是否对基因组间距离做经典 MDS/PCoA 聚类分析 |
+| `--ordination-components` | - | 否 | `2` | PCA/MDS 保留的主成分/坐标轴数量 |
+| `--mds-metric` | - | 否 | `jaccard` | MDS/PCoA 使用的基因组间距离度量，可选 `jaccard`/`hamming` |
 | `--heatmap-sample-frac` | - | 否 | `0.2` | 存在/缺失热图中 Shell/Cloud 直系同源群的随机抽样比例 |
 | `--heatmap-core-cap` | - | 否 | `None`（不限制） | 热图中展示的 Core/SoftCore 直系同源群数量上限（超出则随机抽样） |
-| `--plots` | - | 否 | `all` | 生成哪些图表：`all`、`none`，或 `curve,pie,freq,heatmap,private` 的逗号分隔子集 |
+| `--plots` | - | 否 | `all` | 生成哪些图表：`all`、`none`，或 `curve,pie,freq,heatmap,private,pca,mds` 的逗号分隔子集 |
 | `--plot-format` | - | 否 | `png` | 图表输出格式，可选 `png`/`pdf`/`svg` |
 | `--force` | `-f` | 否 | `False` | 若输出目录已存在且非空，是否强制覆盖 |
 
@@ -157,6 +162,19 @@ core_size(N) = core_inf + amplitude * exp(-alpha * (N - 1))
 
 > 设置 `--bootstrap-n 0` 或 `--no-bootstrap-saturation` 可关闭该估计以节省计算时间（大数据集 + 较大 `--bootstrap-n` 时耗时会明显增加）。
 
+### 6. 基因组聚类：PCA 与 MDS/PCoA（`--pca` / `--mds`）
+
+除了曲线类分析外，`nwnet/pan/ordination.py` 还提供了基于**基因存在/缺失矩阵**（而非序列相似度）的基因组聚类分析，用于从“基因内容”角度观察基因组间的相似性和分群：
+
+- **数据构建**：`build_genome_presence_vectors` 将 `presence_matrix` 转换为一个 `n_genomes x n_clusters` 的 0/1 矩阵，每行代表一个基因组在所有直系同源群上的存在/缺失向量；
+- **PCA（`compute_pca`）**：对该矩阵做列均值中心化后，使用 SVD 分解（数值上等价于对协方差矩阵做特征分解，但避免显式构造较大的特征-特征矩阵）得到主成分坐标与每个主成分的方差解释率，保留前 `--ordination-components`（默认 2）个主成分；
+- **MDS/PCoA（`compute_mds`）**：先计算基因组两两之间的距离矩阵（`--mds-metric`，默认 `jaccard`：`1 - 交集/并集`；也可选 `hamming`：存在/缺失不一致的直系同源群比例），再对距离矩阵的平方做双中心化（Gower 变换）并做特征分解，得到经典 MDS 坐标及各坐标轴对应的解释比例；
+- 两者均只依赖 `numpy`（已是项目现有依赖），不引入额外的第三方库；
+- 结果既写入终端摘要与 `report.md`（含各基因组在前几个主成分/坐标轴上的坐标表），也写入 `summary.json`（`pca`/`mds` 字段），并生成散点图 `plots/pca_scatter.<fmt>`、`plots/mds_scatter.<fmt>`（每个点标注基因组名，坐标轴标题显示对应的方差解释率）；
+- 若基因组数少于 2 或没有任何直系同源群，会返回 `None` 并在报告中跳过该部分；使用 `--no-pca`/`--no-mds` 可分别关闭。
+
+> PCA/MDS 关注的是“有哪些基因”这一存在/缺失模式上的相似性，与基于序列比对构建的系统发育树是互补而非替代关系；若需要更严格的系统发育分析（如基于核心基因 SNP 或多基因联合建树），建议使用专门的系统发育子程序（后续单独提供）。
+
 ## 六、输出内容
 
 ### 1. 终端摘要（始终打印）
@@ -193,6 +211,14 @@ Dataset (Orthogroups): 149,437 genes across 8,545 orthogroups, 12 genomes
   Predicted pan-genome size at N=24 (x2 genomes): 9875 (95% CI: [9312, 10420])
   Asymptotic core genome size: 2888 (95% CI: [2801, 2967])
 
+[PCA of Gene Presence/Absence Matrix]
+  Components: 2
+  Explained variance ratio: 42.3%, 18.7%
+
+[MDS of Gene Presence/Absence Matrix]
+  Components: 2, distance=jaccard
+  Explained variance ratio: 55.1%, 15.2%
+
 [Top Genomes by Private Gene Count]
   GenomeA              private_genes=482  private_OGs=210
   ...
@@ -204,7 +230,7 @@ Dataset (Orthogroups): 149,437 genes across 8,545 orthogroups, 12 genomes
 | 文件 | 内容 |
 | :--- | :--- |
 | `report.md` | 完整 Markdown 报告：概览、分类分布表、大小分布表、Heaps 定律拟合结果、基因组级统计表、图表说明 |
-| `summary.json` | 结构化摘要（数据集信息、阈值、分类计数、单拷贝核心数、singleton 数、大小分布、每基因组统计、Heaps 拟合参数 `heaps_fit`、Core 收缩拟合参数 `core_genome_fit`、饱和度置信区间 `saturation_estimate`），便于脚本自动化解析 |
+| `summary.json` | 结构化摘要（数据集信息、阈值、分类计数、单拷贝核心数、singleton 数、大小分布、每基因组统计、Heaps 拟合参数 `heaps_fit`、Core 收缩拟合参数 `core_genome_fit`、饱和度置信区间 `saturation_estimate`、PCA 结果 `pca`、MDS 结果 `mds`），便于脚本自动化解析 |
 | `gene_presence_absence.csv` | 完整存在/缺失矩阵：`Orthogroup, Category, <各基因组基因数...>` |
 | `private_genes_per_genome.tsv` | 每个基因组的 `total_genes/orthogroup_count/private_genes/private_orthogroups`，按 `private_genes` 降序排列 |
 | `plots/rarefaction_curve.<fmt>` | 稀释曲线图：Pan-genome 与 Core-genome 曲线（含标准差阴影区间）、Heaps 定律拟合虚线，以及 Core-genome 指数衰减拟合虚线（含渐近值水平参考线） |
@@ -212,6 +238,8 @@ Dataset (Orthogroups): 149,437 genes across 8,545 orthogroups, 12 genomes
 | `plots/og_size_distribution.<fmt>` | 直系同源群大小分布柱状图 |
 | `plots/presence_heatmap.<fmt>` | 基因存在/缺失热图，按 `Core -> SoftCore -> Shell -> Cloud` 排序，Shell/Cloud 按 `--heatmap-sample-frac` 抽样、Core/SoftCore 按 `--heatmap-core-cap` 限量，避免大数据集图像过大 |
 | `plots/private_genes_per_genome.<fmt>` | 每个基因组的 Private 基因数横向柱状图 |
+| `plots/pca_scatter.<fmt>` | 基于基因存在/缺失矩阵的 PCA 散点图，每个基因组一个点并标注名称，坐标轴显示对应主成分的方差解释率 |
+| `plots/mds_scatter.<fmt>` | 基于基因组间距离（`--mds-metric`）的 MDS/PCoA 散点图，每个基因组一个点并标注名称 |
 
 `--plots` 参数可选择只生成部分图表（如 `--plots curve,pie`）或完全跳过（`--plots none`），跳过时仍会写出 `report.md`、`summary.json` 及 csv/tsv 文件。若输出目录已存在且非空，默认会报错并提示使用 `-f/--force` 覆盖。
 

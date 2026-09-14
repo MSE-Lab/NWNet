@@ -11,6 +11,7 @@ from nwnet.pan.curve import (
     fit_heaps_law,
 )
 from nwnet.pan.loader import PanGenomeData, load_pan_input
+from nwnet.pan.ordination import OrdinationResult, compute_mds, compute_pca
 from nwnet.pan.report import (
     PanResult,
     format_terminal_summary,
@@ -40,4 +41,7 @@ __all__ = [
     "GenomeStats",
     "PanStatsResult",
     "compute_pan_stats",
+    "OrdinationResult",
+    "compute_pca",
+    "compute_mds",
 ]

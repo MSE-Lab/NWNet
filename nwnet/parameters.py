@@ -120,6 +120,10 @@ class PanParameters:
     bootstrap_saturation: bool = True
     bootstrap_n: int = 200
     extrapolation_factor: float = 2.0
+    run_pca: bool = True
+    run_mds: bool = True
+    ordination_components: int = 2
+    mds_metric: str = "jaccard"
     heatmap_sample_frac: float = 0.2
     heatmap_core_cap: int | None = None
     plots: str = "all"
@@ -374,12 +378,38 @@ def add_pan_arguments(subparsers: argparse._SubParsersAction[argparse.ArgumentPa
         help="Multiplier applied to the current genome count to extrapolate pan-genome size for the saturation "
         "estimate (e.g. 2.0 extrapolates to twice as many genomes). Default: 2.0.",
     )
+    pan.add_argument(
+        "--pca",
+        dest="run_pca",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Run PCA on the gene presence/absence matrix to visualize genome clustering by gene content. Default: true.",
+    )
+    pan.add_argument(
+        "--mds",
+        dest="run_mds",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Run classical MDS/PCoA on genome-genome distances derived from the presence/absence matrix. Default: true.",
+    )
+    pan.add_argument(
+        "--ordination-components",
+        default=2,
+        type=int,
+        help="Number of components to retain for PCA/MDS. Default: 2.",
+    )
+    pan.add_argument(
+        "--mds-metric",
+        default="jaccard",
+        choices=["jaccard", "hamming"],
+        help="Distance metric used for MDS/PCoA between genomes. Default: jaccard.",
+    )
     pan.add_argument("--heatmap-sample-frac", default=0.2, type=float, help="Random sampling fraction for Shell/Cloud orthogroups in the presence/absence heatmap. Default: 0.2.")
     pan.add_argument("--heatmap-core-cap", default=None, type=int, help="Maximum number of Core/SoftCore orthogroups shown in the heatmap (random sample if exceeded). Default: no cap.")
     pan.add_argument(
         "--plots",
         default="all",
-        help="Which plots to generate: 'all', 'none', or a comma-separated subset of {curve,pie,freq,heatmap,private}. Default: all.",
+        help="Which plots to generate: 'all', 'none', or a comma-separated subset of {curve,pie,freq,heatmap,private,pca,mds}. Default: all.",
     )
     pan.add_argument("--plot-format", default="png", choices=["png", "pdf", "svg"], help="Image format for generated plots. Default: png.")
     pan.add_argument(
@@ -483,6 +513,10 @@ def pan_parameters_from_args(args: argparse.Namespace) -> PanParameters:
         bootstrap_saturation=args.bootstrap_saturation,
         bootstrap_n=args.bootstrap_n,
         extrapolation_factor=args.extrapolation_factor,
+        run_pca=args.run_pca,
+        run_mds=args.run_mds,
+        ordination_components=args.ordination_components,
+        mds_metric=args.mds_metric,
         heatmap_sample_frac=args.heatmap_sample_frac,
         heatmap_core_cap=args.heatmap_core_cap,
         plots=args.plots,

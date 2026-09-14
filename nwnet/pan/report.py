@@ -16,8 +16,10 @@ from nwnet.pan.curve import (
     fit_heaps_law,
 )
 from nwnet.pan.loader import PanGenomeData
+from nwnet.pan.ordination import OrdinationResult, compute_mds, compute_pca
 from nwnet.pan.plot import (
     plot_og_size_distribution,
+    plot_ordination,
     plot_pan_categories,
     plot_presence_heatmap,
     plot_private_genes,
@@ -25,7 +27,7 @@ from nwnet.pan.plot import (
 )
 from nwnet.pan.stats import PanStatsResult, compute_pan_stats
 
-ALL_PLOTS = ("curve", "pie", "freq", "heatmap", "private")
+ALL_PLOTS = ("curve", "pie", "freq", "heatmap", "private", "pca", "mds")
 
 
 @dataclass(slots=True)
@@ -37,6 +39,8 @@ class PanResult:
     heaps: HeapsFit | None
     core_fit: CoreGenomeFit | None = None
     saturation: SaturationEstimate | None = None
+    pca: OrdinationResult | None = None
+    mds: OrdinationResult | None = None
 
 
 def run_pan_analysis(
@@ -52,6 +56,10 @@ def run_pan_analysis(
     bootstrap_saturation: bool = True,
     n_bootstrap: int = 200,
     extrapolation_factor: float = 2.0,
+    run_pca: bool = True,
+    run_mds: bool = True,
+    ordination_components: int = 2,
+    mds_metric: str = "jaccard",
 ) -> PanResult:
     stats = compute_pan_stats(
         data,
@@ -78,6 +86,9 @@ def run_pan_analysis(
                 seed=seed,
             )
 
+    pca = compute_pca(stats, n_components=ordination_components) if run_pca else None
+    mds = compute_mds(stats, n_components=ordination_components, metric=mds_metric) if run_mds else None
+
     return PanResult(
         name=data.cluster_set.name,
         source=str(data.cluster_set.source_path or ""),
@@ -86,6 +97,8 @@ def run_pan_analysis(
         heaps=heaps,
         core_fit=core_fit,
         saturation=saturation,
+        pca=pca,
+        mds=mds,
     )
 
 
@@ -142,6 +155,18 @@ def format_terminal_summary(res: PanResult) -> str:
                 f"  Asymptotic core genome size: {sat.core_inf_mean:.0f} "
                 f"(95% CI: [{sat.core_inf_ci[0]:.0f}, {sat.core_inf_ci[1]:.0f}])"
             )
+
+    for ordination, label in ((res.pca, "PCA"), (res.mds, "MDS")):
+        if ordination is None:
+            continue
+        var_str = ", ".join(f"{v * 100:.1f}%" for v in ordination.explained_variance_ratio)
+        metric_str = f", distance={ordination.distance_metric}" if ordination.distance_metric else ""
+        lines += [
+            "",
+            f"[{label} of Gene Presence/Absence Matrix]",
+            f"  Components: {ordination.n_components}{metric_str}",
+            f"  Explained variance ratio: {var_str}",
+        ]
 
     top_private = sorted(s.genome_stats, key=lambda g: -g.private_genes)[:5]
     if top_private:
@@ -247,6 +272,26 @@ def generate_markdown_report(res: PanResult) -> str:
             )
         lines += ["", "---", ""]
 
+    for ordination, label, section in ((res.pca, "PCA", "4d"), (res.mds, "MDS", "4e")):
+        if ordination is None:
+            continue
+        metric_str = f" (`distance_metric={ordination.distance_metric}`)" if ordination.distance_metric else ""
+        var_str = ", ".join(f"{v * 100:.2f}%" for v in ordination.explained_variance_ratio)
+        lines += [
+            f"## {section}. {label} of Gene Presence/Absence Matrix",
+            "",
+            f"{label} was computed on the genome x orthogroup presence/absence matrix{metric_str}, "
+            f"reducing it to {ordination.n_components} components.",
+            "",
+            f"- **Explained variance ratio**: {var_str}",
+            "",
+            "| Genome | " + " | ".join(f"{label} {i + 1}" for i in range(ordination.n_components)) + " |",
+            "| :--- | " + " | ".join(["---"] * ordination.n_components) + " |",
+        ]
+        for genome, coord in zip(ordination.genomes, ordination.coordinates):
+            lines.append(f"| {genome} | " + " | ".join(f"{c:.4f}" for c in coord) + " |")
+        lines += ["", "---", ""]
+
     lines += [
         "## 5. Genome-level Statistics",
         "",
@@ -305,6 +350,8 @@ def write_pan_reports(
         "heaps_fit": asdict(res.heaps) if res.heaps is not None else None,
         "core_genome_fit": asdict(res.core_fit) if res.core_fit is not None else None,
         "saturation_estimate": asdict(res.saturation) if res.saturation is not None else None,
+        "pca": asdict(res.pca) if res.pca is not None else None,
+        "mds": asdict(res.mds) if res.mds is not None else None,
     }
     with (output_dir / "summary.json").open("w", encoding="utf-8") as fh:
         json.dump(summary_dict, fh, indent=2)
@@ -346,3 +393,7 @@ def write_pan_reports(
         )
     if "private" in wanted:
         plot_private_genes(s, plots_dir / "private_genes_per_genome", fmt=plot_format)
+    if "pca" in wanted and res.pca is not None:
+        plot_ordination(res.pca, plots_dir / "pca_scatter", fmt=plot_format)
+    if "mds" in wanted and res.mds is not None:
+        plot_ordination(res.mds, plots_dir / "mds_scatter", fmt=plot_format)

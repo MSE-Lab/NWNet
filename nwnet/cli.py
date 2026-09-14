@@ -139,6 +139,10 @@ def main(argv: list[str] | None = None) -> int:
             bootstrap_saturation=params.bootstrap_saturation,
             n_bootstrap=params.bootstrap_n,
             extrapolation_factor=params.extrapolation_factor,
+            run_pca=params.run_pca,
+            run_mds=params.run_mds,
+            ordination_components=params.ordination_components,
+            mds_metric=params.mds_metric,
         )
 
         print(pan_format_terminal_summary(res))
