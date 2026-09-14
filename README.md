@@ -68,6 +68,14 @@ pip install -e .
 
 ```bash
 nwnet run --help
+nwnet compare --help
+```
+
+NWNet 命令行采用子命令组织：
+
+```text
+nwnet run       完整流程：输入蛋白 FASTA，输出 orthogroup 同源簇结果
+nwnet compare   比较两组聚类（Orthogroups）结果之间的一致性与差异
 ```
 
 ## 三、基本运行命令
@@ -1335,7 +1343,95 @@ nwnet/
     benchmark.py         pairwise benchmark 导出
 ```
 
-## 十六、当前测试状态
+## 十六、compare 子命令：Orthogroup 结果比较
+
+`nwnet compare` 用于比较两组聚类（Orthogroups）结果之间的一致性与差异，典型使用场景包括：
+
+```text
+1. NWNet 结果 vs OrthoFinder（或其他工具）结果的一致性评估；
+2. NWNet 同一数据集在不同参数（如 inflation、GBR_MAD 阈值）下的结果对比；
+3. 任意两个聚类/分组结果（不局限于同源群）的划分一致性评估。
+```
+
+相关代码：
+
+```text
+nwnet/parameters.py        add_compare_arguments / CompareParameters
+nwnet/cli.py                compare 子命令执行入口
+nwnet/compare/loader.py     输入文件解析与格式自动识别
+nwnet/compare/metrics.py    ARI / AMI / NMI / FMI / V-Measure、Jaccard 匹配、Split/Merge 检测
+nwnet/compare/report.py     终端摘要 / Markdown 报告 / JSON / TSV 导出
+```
+
+### 16.1 基本用法
+
+```bash
+nwnet compare \
+    -a path/to/nwnet_result \
+    -b path/to/orthofinder_result \
+    --name-a NWNet \
+    --name-b OrthoFinder \
+    -o ./comparison_report
+```
+
+### 16.2 主要参数
+
+```text
+-a, --input-a           数据集 A 路径（文件或目录），必需
+-b, --input-b           数据集 B 路径（文件或目录），必需
+-o, --output-dir        详细报告输出目录；省略时仅打印终端摘要
+--name-a / --name-b     数据集显示名称，默认 Dataset_A / Dataset_B
+--format-a / --format-b auto / txt / nwnet_txt / orthofinder_tsv / two_column_tsv，默认 auto
+--unassigned-mode       ignore（默认，仅在基因交集上计算指标）/ singleton（并集，仅一侧出现的基因视为单元素簇）
+--min-split-genes       Split/Merge 事件判定的最小重叠基因数，默认 2
+--min-split-ratio       Split/Merge 事件判定的最小重叠占比，默认 0.1
+-f, --force             输出目录已存在且非空时强制覆盖
+```
+
+### 16.3 支持的输入格式
+
+```text
+NWNet / MCL 列表格式：       OG0000000: geneA geneB geneC
+OrthoFinder 矩阵格式：       表头 Orthogroup<TAB>Genome1<TAB>Genome2...，单元格内基因用逗号分隔
+通用两列映射格式：            gene_id<TAB>cluster_id（或反过来，自动判断）
+```
+
+`-a`/`-b` 可直接指定文件，也可指定目录，程序会自动探测标准文件名（`Orthogroups/Orthogroups.txt`、`Orthogroups.tsv`、`clusters.tsv` 等）。若传入 OrthoFinder 顶层工作目录，需显式指定到 `Results_<日期>` 子目录，程序不会自动向下递归查找。
+
+### 16.4 评价指标
+
+```text
+ARI    Adjusted Rand Index，成对基因关系重合度（校正随机期望）
+AMI    Adjusted Mutual Information，互信息（校正随机期望）
+NMI    Normalized Mutual Information，归一化互信息
+FMI    Fowlkes-Mallows Index，Precision 与 Recall 的几何平均
+Homogeneity   B 中每个簇是否只来自 A 的单一类别
+Completeness  A 中每个类别是否都落在 B 的同一簇中
+V-Measure     Homogeneity 与 Completeness 的调和平均
+```
+
+此外还会计算双向 Jaccard 重叠分布（Exact Match / High / Moderate / Low Overlap）以及 Split（A 中一簇在 B 中被拆分）与 Merge（A 中多簇在 B 中被合并）事件明细。
+
+### 16.5 输出内容
+
+```text
+终端摘要             始终打印
+report.md            完整 Markdown 报告
+summary.json         结构化摘要，便于脚本解析
+og_matches_a_to_b.tsv   A 中每簇在 B 中的最佳匹配明细
+split_events.tsv     Split 事件明细
+merge_events.tsv     Merge 事件明细
+```
+
+以上文件仅在指定 `-o/--output-dir` 时生成。
+
+详细说明参见：
+
+```text
+docs/reports/nwnet-compare-user-guide.zh.md
+```
+
+## 十七、当前测试状态
 
 当前单元测试命令：
 
@@ -1346,6 +1442,6 @@ python -m unittest discover -s tests -v
 当前测试结果：
 
 ```text
-Ran 48 tests
+Ran 90 tests
 OK
 ```
