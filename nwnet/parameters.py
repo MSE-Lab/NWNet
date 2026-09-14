@@ -116,6 +116,10 @@ class PanParameters:
     curve_permutations: int = 100
     seed: int = 42
     fit_heaps: bool = True
+    fit_core_decay: bool = True
+    bootstrap_saturation: bool = True
+    bootstrap_n: int = 200
+    extrapolation_factor: float = 2.0
     heatmap_sample_frac: float = 0.2
     heatmap_core_cap: int | None = None
     plots: str = "all"
@@ -341,6 +345,35 @@ def add_pan_arguments(subparsers: argparse._SubParsersAction[argparse.ArgumentPa
         default=True,
         help="Fit Heaps' Law to the rarefaction curve to classify the pan-genome as open/closed. Default: true.",
     )
+    pan.add_argument(
+        "--fit-core-decay",
+        dest="fit_core_decay",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Fit an exponential decay (saturation) model to the core-genome depletion curve to estimate the "
+        "asymptotic core-genome size. Default: true.",
+    )
+    pan.add_argument(
+        "--bootstrap-saturation",
+        dest="bootstrap_saturation",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Estimate confidence intervals for pan/core genome saturation via bootstrap resampling of the "
+        "rarefaction permutations. Default: true.",
+    )
+    pan.add_argument(
+        "--bootstrap-n",
+        default=200,
+        type=int,
+        help="Number of bootstrap resamples used for saturation confidence intervals (0 disables). Default: 200.",
+    )
+    pan.add_argument(
+        "--extrapolation-factor",
+        default=2.0,
+        type=float,
+        help="Multiplier applied to the current genome count to extrapolate pan-genome size for the saturation "
+        "estimate (e.g. 2.0 extrapolates to twice as many genomes). Default: 2.0.",
+    )
     pan.add_argument("--heatmap-sample-frac", default=0.2, type=float, help="Random sampling fraction for Shell/Cloud orthogroups in the presence/absence heatmap. Default: 0.2.")
     pan.add_argument("--heatmap-core-cap", default=None, type=int, help="Maximum number of Core/SoftCore orthogroups shown in the heatmap (random sample if exceeded). Default: no cap.")
     pan.add_argument(
@@ -446,6 +479,10 @@ def pan_parameters_from_args(args: argparse.Namespace) -> PanParameters:
         curve_permutations=args.curve_permutations,
         seed=args.seed,
         fit_heaps=args.fit_heaps,
+        fit_core_decay=args.fit_core_decay,
+        bootstrap_saturation=args.bootstrap_saturation,
+        bootstrap_n=args.bootstrap_n,
+        extrapolation_factor=args.extrapolation_factor,
         heatmap_sample_frac=args.heatmap_sample_frac,
         heatmap_core_cap=args.heatmap_core_cap,
         plots=args.plots,

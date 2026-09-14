@@ -46,6 +46,10 @@ nwnet pan \
 | `--curve-permutations` | - | 否 | `100` | 计算稀释曲线时随机打乱基因组加入顺序的重复次数 |
 | `--seed` | - | 否 | `42` | 稀释曲线抽样与热图子采样使用的随机种子 |
 | `--fit-heaps` / `--no-fit-heaps` | - | 否 | `True` | 是否对稀释曲线拟合 Heaps 定律以判断泛基因组开放/封闭 |
+| `--fit-core-decay` / `--no-fit-core-decay` | - | 否 | `True` | 是否对 Core-genome 收缩曲线拟合指数衰减（饱和）模型，估计核心基因组的渐近规模 |
+| `--bootstrap-saturation` / `--no-bootstrap-saturation` | - | 否 | `True` | 是否通过对稀释曲线置换样本进行 bootstrap 重采样，估计 Heaps 拟合参数、外推泛基因组规模及渐近核心基因组规模的置信区间 |
+| `--bootstrap-n` | - | 否 | `200` | bootstrap 重采样次数（设为 `0` 可关闭该估计） |
+| `--extrapolation-factor` | - | 否 | `2.0` | 外推泛基因组规模时相对当前基因组数量的倍数（如 `2.0` 表示外推到 2 倍基因组数量时的预测规模） |
 | `--heatmap-sample-frac` | - | 否 | `0.2` | 存在/缺失热图中 Shell/Cloud 直系同源群的随机抽样比例 |
 | `--heatmap-core-cap` | - | 否 | `None`（不限制） | 热图中展示的 Core/SoftCore 直系同源群数量上限（超出则随机抽样） |
 | `--plots` | - | 否 | `all` | 生成哪些图表：`all`、`none`，或 `curve,pie,freq,heatmap,private` 的逗号分隔子集 |
@@ -121,11 +125,37 @@ private_orthogroups 仅在该基因组中出现的簇（Private OG）数量
 - 对基因组顺序做 `--curve-permutations`（默认 100）次随机打乱，每次按打乱后的顺序依次"加入"基因组，累积统计：
   - **Pan-genome 曲线**：累计出现过的直系同源群数量（并集，随基因组数量单调不减）；
   - **Core-genome 曲线**：截至当前所有已加入基因组共有的直系同源群数量（交集，随基因组数量单调不增）；
-- 对每个基因组数量 `N`（1..总数）分别取所有重复实验的均值与标准差，得到 `pan_mean/pan_std/core_mean/core_std`；
+- 对每个基因组数量 `N`（1..总数）分别取所有重复实验的均值与标准差，得到 `pan_mean/pan_std/core_mean/core_std`；同时保留每次置换实验的完整轨迹（`pan_trajectories`/`core_trajectories`），供后续 bootstrap 置信区间估计使用；
 - **Heaps 定律拟合**：对 `pan_mean` 曲线在对数-对数空间做最小二乘线性回归，拟合模型 `pan_size(N) = kappa * N^gamma`：
   - `gamma > ~0.05`：泛基因组判定为**开放（Open）**，即随着基因组数量增加会持续发现新的基因家族；
   - `gamma` 接近 `0`：判定为**封闭（Closed）**，新增基因组基本不再贡献新的直系同源群；
   - 同时报告 `R²` 拟合优度。
+
+### 4. Core-genome 收缩曲线拟合（饱和模型，`--fit-core-decay`）
+
+除 Heaps 定律外，`nwnet/pan/curve.py` 的 `fit_core_genome_decay` 还对 `core_mean` 曲线拟合**指数衰减（饱和）模型**：
+
+```text
+core_size(N) = core_inf + amplitude * exp(-alpha * (N - 1))
+```
+
+- `core_inf`：核心基因组的**渐近（饱和）规模**估计值，即基因组数量趋于无穷时核心基因组预期收缩到的大小；
+- `amplitude`：初始核心基因组规模与渐近规模的差值；
+- `alpha`：收缩速率，越大表示核心基因组随基因组数量增加收缩得越快；
+- 拟合方式：对固定 `alpha`，模型退化为关于 `core_inf` 和 `amplitude` 的线性回归（`x = exp(-alpha*(N-1))`），因此程序对 `alpha` 做对数网格粗搜索 + 局部三分法精细化搜索，选取残差平方和最小的解，全程仅依赖标准库（不引入 SciPy 依赖）。
+
+### 5. 饱和度与置信区间估计（Bootstrap，`--bootstrap-saturation`）
+
+为评估 Heaps 拟合与 Core 收缩拟合的稳健性，`nwnet/pan/curve.py` 的 `bootstrap_saturation_estimate` 对稀释曲线的 `--curve-permutations` 次置换轨迹做**有放回重采样**（`--bootstrap-n` 次，默认 200 次）：
+
+- 每次重采样：从全部置换轨迹中有放回抽取与原样本量相同的置换次数，取均值得到一条 bootstrap 复现的 Pan/Core 曲线；
+- 对每条复现曲线分别重新拟合 Heaps 定律与 Core 收缩模型，收集 `gamma`、`kappa`、外推泛基因组规模（在 `--extrapolation-factor`（默认 2.0）倍当前基因组数量处）以及渐近核心基因组规模 `core_inf` 的分布；
+- 取分布的 2.5%/97.5% 分位数作为 95% 置信区间，从而给出：
+  - Heaps `gamma`/`kappa` 的置信区间（反映泛基因组开放性判断的稳健程度）；
+  - 外推基因组数量下泛基因组规模的点估计与置信区间；
+  - 渐近核心基因组规模的点估计与置信区间。
+
+> 设置 `--bootstrap-n 0` 或 `--no-bootstrap-saturation` 可关闭该估计以节省计算时间（大数据集 + 较大 `--bootstrap-n` 时耗时会明显增加）。
 
 ## 六、输出内容
 
@@ -154,6 +184,15 @@ Dataset (Orthogroups): 149,437 genes across 8,545 orthogroups, 12 genomes
   kappa = 3521.480, gamma = 0.2137, R^2 = 0.9856
   Pan-genome appears to be: OPEN
 
+[Core-genome Depletion Curve Fit]
+  core_size(N) = 2890.3 + 1204.1 * exp(-0.1823 * (N-1)), R^2 = 0.9912
+  Estimated asymptotic (saturated) core genome size: ~2890 orthogroups
+
+[Saturation Estimate (bootstrap, n=200)]
+  gamma 95% CI: [0.1980, 0.2295] (mean 0.2138)
+  Predicted pan-genome size at N=24 (x2 genomes): 9875 (95% CI: [9312, 10420])
+  Asymptotic core genome size: 2888 (95% CI: [2801, 2967])
+
 [Top Genomes by Private Gene Count]
   GenomeA              private_genes=482  private_OGs=210
   ...
@@ -165,10 +204,10 @@ Dataset (Orthogroups): 149,437 genes across 8,545 orthogroups, 12 genomes
 | 文件 | 内容 |
 | :--- | :--- |
 | `report.md` | 完整 Markdown 报告：概览、分类分布表、大小分布表、Heaps 定律拟合结果、基因组级统计表、图表说明 |
-| `summary.json` | 结构化摘要（数据集信息、阈值、分类计数、单拷贝核心数、singleton 数、大小分布、每基因组统计、Heaps 拟合参数），便于脚本自动化解析 |
+| `summary.json` | 结构化摘要（数据集信息、阈值、分类计数、单拷贝核心数、singleton 数、大小分布、每基因组统计、Heaps 拟合参数 `heaps_fit`、Core 收缩拟合参数 `core_genome_fit`、饱和度置信区间 `saturation_estimate`），便于脚本自动化解析 |
 | `gene_presence_absence.csv` | 完整存在/缺失矩阵：`Orthogroup, Category, <各基因组基因数...>` |
 | `private_genes_per_genome.tsv` | 每个基因组的 `total_genes/orthogroup_count/private_genes/private_orthogroups`，按 `private_genes` 降序排列 |
-| `plots/rarefaction_curve.<fmt>` | 稀释曲线图：Pan-genome 与 Core-genome 曲线（含标准差阴影区间）及 Heaps 定律拟合虚线 |
+| `plots/rarefaction_curve.<fmt>` | 稀释曲线图：Pan-genome 与 Core-genome 曲线（含标准差阴影区间）、Heaps 定律拟合虚线，以及 Core-genome 指数衰减拟合虚线（含渐近值水平参考线） |
 | `plots/pan_categories.<fmt>` | Core/SoftCore/Shell/Cloud 分类饼图 + 柱状图 |
 | `plots/og_size_distribution.<fmt>` | 直系同源群大小分布柱状图 |
 | `plots/presence_heatmap.<fmt>` | 基因存在/缺失热图，按 `Core -> SoftCore -> Shell -> Cloud` 排序，Shell/Cloud 按 `--heatmap-sample-frac` 抽样、Core/SoftCore 按 `--heatmap-core-cap` 限量，避免大数据集图像过大 |
@@ -241,7 +280,8 @@ nwnet/parameters.py   add_pan_arguments / pan_parameters_from_args / PanParamete
 nwnet/cli.py           pan 子命令的执行入口
 nwnet/pan/loader.py    文件解析、基因组归属推断/映射（PanGenomeData / load_pan_input）
 nwnet/pan/stats.py     Core/SoftCore/Shell/Cloud 分类、基因组统计、大小分布（compute_pan_stats）
-nwnet/pan/curve.py     稀释曲线计算与 Heaps 定律拟合（compute_rarefaction_curve / fit_heaps_law）
+nwnet/pan/curve.py     稀释曲线计算、Heaps 定律拟合、Core 收缩饱和拟合与 bootstrap 置信区间估计
+                       （compute_rarefaction_curve / fit_heaps_law / fit_core_genome_decay / bootstrap_saturation_estimate）
 nwnet/pan/plot.py      各类图表绘制
 nwnet/pan/report.py    终端摘要、Markdown 报告、JSON/CSV/TSV 导出（PanResult / run_pan_analysis / write_pan_reports）
 tests/test_pan.py      对应单元测试

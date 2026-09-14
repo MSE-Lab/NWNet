@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import random
 from pathlib import Path
 
@@ -8,11 +9,17 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-from nwnet.pan.curve import HeapsFit, RarefactionCurve
+from nwnet.pan.curve import CoreGenomeFit, HeapsFit, RarefactionCurve
 from nwnet.pan.stats import PanStatsResult
 
 
-def plot_rarefaction(curve: RarefactionCurve, heaps: HeapsFit | None, output_path: Path, fmt: str = "png") -> None:
+def plot_rarefaction(
+    curve: RarefactionCurve,
+    heaps: HeapsFit | None,
+    output_path: Path,
+    fmt: str = "png",
+    core_fit: CoreGenomeFit | None = None,
+) -> None:
     fig, ax = plt.subplots(figsize=(7, 5))
     xs = curve.genome_counts
     pan_mean = curve.pan_mean
@@ -41,6 +48,12 @@ def plot_rarefaction(curve: RarefactionCurve, heaps: HeapsFit | None, output_pat
         fitted = [heaps.kappa * (n ** heaps.gamma) for n in xs]
         label = f"Heaps' Law fit (gamma={heaps.gamma:.3f}, {'open' if heaps.is_open else 'closed'})"
         ax.plot(xs, fitted, "--", color="#2ca02c", label=label)
+
+    if core_fit is not None:
+        core_fitted = [core_fit.core_inf + core_fit.amplitude * math.exp(-core_fit.alpha * (n - 1)) for n in xs]
+        core_label = f"Core decay fit (core_inf={core_fit.core_inf:.0f}, R^2={core_fit.r_squared:.3f})"
+        ax.plot(xs, core_fitted, "--", color="#9467bd", label=core_label)
+        ax.axhline(core_fit.core_inf, color="#9467bd", linestyle=":", alpha=0.6, linewidth=1)
 
     ax.set_xlabel("Number of genomes")
     ax.set_ylabel("Number of orthogroups")

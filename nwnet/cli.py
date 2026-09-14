@@ -135,6 +135,10 @@ def main(argv: list[str] | None = None) -> int:
             curve_permutations=params.curve_permutations,
             seed=params.seed,
             fit_heaps=params.fit_heaps,
+            fit_core_decay=params.fit_core_decay,
+            bootstrap_saturation=params.bootstrap_saturation,
+            n_bootstrap=params.bootstrap_n,
+            extrapolation_factor=params.extrapolation_factor,
         )
 
         print(pan_format_terminal_summary(res))

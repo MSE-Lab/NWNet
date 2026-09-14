@@ -1,6 +1,15 @@
 from __future__ import annotations
 
-from nwnet.pan.curve import HeapsFit, RarefactionCurve, compute_rarefaction_curve, fit_heaps_law
+from nwnet.pan.curve import (
+    CoreGenomeFit,
+    HeapsFit,
+    RarefactionCurve,
+    SaturationEstimate,
+    bootstrap_saturation_estimate,
+    compute_rarefaction_curve,
+    fit_core_genome_decay,
+    fit_heaps_law,
+)
 from nwnet.pan.loader import PanGenomeData, load_pan_input
 from nwnet.pan.report import (
     PanResult,
@@ -16,6 +25,10 @@ __all__ = [
     "RarefactionCurve",
     "compute_rarefaction_curve",
     "fit_heaps_law",
+    "CoreGenomeFit",
+    "SaturationEstimate",
+    "fit_core_genome_decay",
+    "bootstrap_saturation_estimate",
     "PanGenomeData",
     "load_pan_input",
     "PanResult",

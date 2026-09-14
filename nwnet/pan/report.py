@@ -5,7 +5,16 @@ import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from nwnet.pan.curve import HeapsFit, RarefactionCurve, compute_rarefaction_curve, fit_heaps_law
+from nwnet.pan.curve import (
+    CoreGenomeFit,
+    HeapsFit,
+    RarefactionCurve,
+    SaturationEstimate,
+    bootstrap_saturation_estimate,
+    compute_rarefaction_curve,
+    fit_core_genome_decay,
+    fit_heaps_law,
+)
 from nwnet.pan.loader import PanGenomeData
 from nwnet.pan.plot import (
     plot_og_size_distribution,
@@ -26,6 +35,8 @@ class PanResult:
     stats: PanStatsResult
     curve: RarefactionCurve | None
     heaps: HeapsFit | None
+    core_fit: CoreGenomeFit | None = None
+    saturation: SaturationEstimate | None = None
 
 
 def run_pan_analysis(
@@ -37,6 +48,10 @@ def run_pan_analysis(
     seed: int = 42,
     fit_heaps: bool = True,
     compute_curve: bool = True,
+    fit_core_decay: bool = True,
+    bootstrap_saturation: bool = True,
+    n_bootstrap: int = 200,
+    extrapolation_factor: float = 2.0,
 ) -> PanResult:
     stats = compute_pan_stats(
         data,
@@ -47,10 +62,21 @@ def run_pan_analysis(
 
     curve = None
     heaps = None
+    core_fit = None
+    saturation = None
     if compute_curve:
         curve = compute_rarefaction_curve(data, permutations=curve_permutations, seed=seed)
         if fit_heaps:
             heaps = fit_heaps_law(curve)
+        if fit_core_decay:
+            core_fit = fit_core_genome_decay(curve)
+        if bootstrap_saturation and n_bootstrap > 0:
+            saturation = bootstrap_saturation_estimate(
+                curve,
+                n_bootstrap=n_bootstrap,
+                extrapolation_factor=extrapolation_factor,
+                seed=seed,
+            )
 
     return PanResult(
         name=data.cluster_set.name,
@@ -58,6 +84,8 @@ def run_pan_analysis(
         stats=stats,
         curve=curve,
         heaps=heaps,
+        core_fit=core_fit,
+        saturation=saturation,
     )
 
 
@@ -90,6 +118,30 @@ def format_terminal_summary(res: PanResult) -> str:
             f"  kappa = {res.heaps.kappa:.3f}, gamma = {res.heaps.gamma:.4f}, R^2 = {res.heaps.r_squared:.4f}",
             f"  Pan-genome appears to be: {'OPEN' if res.heaps.is_open else 'CLOSED'}",
         ]
+
+    if res.core_fit is not None:
+        lines += [
+            "",
+            "[Core-genome Depletion Curve Fit]",
+            f"  core_size(N) = {res.core_fit.core_inf:.1f} + {res.core_fit.amplitude:.1f} * exp(-{res.core_fit.alpha:.4f} * (N-1)), "
+            f"R^2 = {res.core_fit.r_squared:.4f}",
+            f"  Estimated asymptotic (saturated) core genome size: ~{res.core_fit.core_inf:.0f} orthogroups",
+        ]
+
+    if res.saturation is not None:
+        sat = res.saturation
+        lines += [
+            "",
+            f"[Saturation Estimate (bootstrap, n={sat.n_bootstrap})]",
+            f"  gamma 95% CI: [{sat.gamma_ci[0]:.4f}, {sat.gamma_ci[1]:.4f}] (mean {sat.gamma_mean:.4f})",
+            f"  Predicted pan-genome size at N={sat.extrapolated_n} (x{sat.extrapolation_factor:g} genomes): "
+            f"{sat.pan_size_mean:.0f} (95% CI: [{sat.pan_size_ci[0]:.0f}, {sat.pan_size_ci[1]:.0f}])",
+        ]
+        if sat.core_inf_mean is not None and sat.core_inf_ci is not None:
+            lines.append(
+                f"  Asymptotic core genome size: {sat.core_inf_mean:.0f} "
+                f"(95% CI: [{sat.core_inf_ci[0]:.0f}, {sat.core_inf_ci[1]:.0f}])"
+            )
 
     top_private = sorted(s.genome_stats, key=lambda g: -g.private_genes)[:5]
     if top_private:
@@ -159,6 +211,42 @@ def generate_markdown_report(res: PanResult) -> str:
             "",
         ]
 
+    if res.core_fit is not None:
+        lines += [
+            "## 4b. Core-genome Depletion Curve (Saturation Fit)",
+            "",
+            "Fitted model: `core_size(N) = core_inf + amplitude * exp(-alpha * (N - 1))`, with "
+            f"`core_inf={res.core_fit.core_inf:.4f}`, `amplitude={res.core_fit.amplitude:.4f}`, "
+            f"`alpha={res.core_fit.alpha:.4f}`, `R^2={res.core_fit.r_squared:.4f}`.",
+            "",
+            f"> `core_inf` estimates the asymptotic (saturated) core-genome size as more genomes are sampled: "
+            f"~**{res.core_fit.core_inf:.0f} orthogroups**.",
+            "",
+            "---",
+            "",
+        ]
+
+    if res.saturation is not None:
+        sat = res.saturation
+        lines += [
+            "## 4c. Saturation Confidence Intervals (Bootstrap)",
+            "",
+            f"Based on {sat.n_bootstrap} bootstrap resamples of the rarefaction permutations:",
+            "",
+            "| Metric | Mean | 95% CI |",
+            "| :--- | :--- | :--- |",
+            f"| Heaps' gamma | {sat.gamma_mean:.4f} | [{sat.gamma_ci[0]:.4f}, {sat.gamma_ci[1]:.4f}] |",
+            f"| Heaps' kappa | {sat.kappa_mean:.4f} | [{sat.kappa_ci[0]:.4f}, {sat.kappa_ci[1]:.4f}] |",
+            f"| Pan-genome size at N={sat.extrapolated_n} (x{sat.extrapolation_factor:g}) "
+            f"| {sat.pan_size_mean:.1f} | [{sat.pan_size_ci[0]:.1f}, {sat.pan_size_ci[1]:.1f}] |",
+        ]
+        if sat.core_inf_mean is not None and sat.core_inf_ci is not None:
+            lines.append(
+                f"| Asymptotic core genome size | {sat.core_inf_mean:.1f} "
+                f"| [{sat.core_inf_ci[0]:.1f}, {sat.core_inf_ci[1]:.1f}] |"
+            )
+        lines += ["", "---", ""]
+
     lines += [
         "## 5. Genome-level Statistics",
         "",
@@ -215,6 +303,8 @@ def write_pan_reports(
         "size_distribution": s.size_distribution,
         "genome_stats": [asdict(g) for g in s.genome_stats],
         "heaps_fit": asdict(res.heaps) if res.heaps is not None else None,
+        "core_genome_fit": asdict(res.core_fit) if res.core_fit is not None else None,
+        "saturation_estimate": asdict(res.saturation) if res.saturation is not None else None,
     }
     with (output_dir / "summary.json").open("w", encoding="utf-8") as fh:
         json.dump(summary_dict, fh, indent=2)
@@ -240,7 +330,7 @@ def write_pan_reports(
     plots_dir.mkdir(parents=True, exist_ok=True)
 
     if "curve" in wanted and res.curve is not None:
-        plot_rarefaction(res.curve, res.heaps, plots_dir / "rarefaction_curve", fmt=plot_format)
+        plot_rarefaction(res.curve, res.heaps, plots_dir / "rarefaction_curve", fmt=plot_format, core_fit=res.core_fit)
     if "pie" in wanted:
         plot_pan_categories(s, plots_dir / "pan_categories", fmt=plot_format)
     if "freq" in wanted:
