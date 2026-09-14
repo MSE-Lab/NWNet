@@ -9,10 +9,14 @@ from nwnet.compare import (
     run_comparison,
     write_comparison_reports,
 )
+from nwnet.pan import format_terminal_summary as pan_format_terminal_summary
+from nwnet.pan import load_pan_input, run_pan_analysis, write_pan_reports
 from nwnet.parameters import (
     add_compare_arguments,
+    add_pan_arguments,
     add_pipeline_arguments,
     compare_parameters_from_args,
+    pan_parameters_from_args,
     pipeline_parameters_from_args,
 )
 from nwnet.pipeline import ExistingResultsError, run_pipeline
@@ -23,6 +27,7 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
     add_pipeline_arguments(subparsers)
     add_compare_arguments(subparsers)
+    add_pan_arguments(subparsers)
     return parser
 
 
@@ -93,6 +98,50 @@ def main(argv: list[str] | None = None) -> int:
         if params.output_dir is not None:
             write_comparison_reports(res, params.output_dir)
             print(f"Detailed comparison reports written to: {params.output_dir}")
+
+        return 0
+
+    if args.command == "pan":
+        params = pan_parameters_from_args(args)
+        if params.output_dir.exists() and not params.force:
+            if any(params.output_dir.iterdir()):
+                print(f"ERROR: Output directory {params.output_dir} already exists and is not empty. Use --force to overwrite.")
+                return 1
+
+        try:
+            data = load_pan_input(
+                params.input,
+                name=params.input.stem,
+                file_format=params.format,
+                genome_map_path=params.genome_map,
+                genome_delimiter=params.genome_delimiter,
+            )
+        except Exception as exc:
+            print(f"ERROR loading orthogroup file: {exc}")
+            return 1
+
+        res = run_pan_analysis(
+            data,
+            core_threshold=params.core_threshold,
+            softcore_threshold=params.softcore_threshold,
+            shell_threshold=params.shell_threshold,
+            curve_permutations=params.curve_permutations,
+            seed=params.seed,
+            fit_heaps=params.fit_heaps,
+        )
+
+        print(pan_format_terminal_summary(res))
+
+        write_pan_reports(
+            res,
+            params.output_dir,
+            plots=params.plots,
+            plot_format=params.plot_format,
+            heatmap_sample_frac=params.heatmap_sample_frac,
+            heatmap_core_cap=params.heatmap_core_cap,
+            seed=params.seed,
+        )
+        print(f"Pan-genome analysis reports written to: {params.output_dir}")
 
         return 0
 

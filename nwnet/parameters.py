@@ -104,6 +104,26 @@ class CompareParameters:
 
 
 @dataclass(frozen=True, slots=True)
+class PanParameters:
+    input: Path
+    output_dir: Path
+    format: str = "auto"
+    genome_map: Path | None = None
+    genome_delimiter: str = "_"
+    core_threshold: float = 0.99
+    softcore_threshold: float = 0.95
+    shell_threshold: float = 0.15
+    curve_permutations: int = 100
+    seed: int = 42
+    fit_heaps: bool = True
+    heatmap_sample_frac: float = 0.2
+    heatmap_core_cap: int | None = None
+    plots: str = "all"
+    plot_format: str = "png"
+    force: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class PipelineParameters:
     input_dir: Path
     output_dir: Path
@@ -269,6 +289,74 @@ def add_pipeline_arguments(subparsers: argparse._SubParsersAction[argparse.Argum
     )
 
 
+def add_pan_arguments(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    pan = subparsers.add_parser(
+        "pan",
+        help="Analyze pan-genome structure (Core/SoftCore/Shell/Cloud) from an orthogroup result.",
+        description="Classify orthogroups into Core/SoftCore/Shell/Cloud, compute genome-level statistics, "
+        "fit a pan-genome rarefaction curve with Heaps' Law, and generate plots and reports.",
+    )
+    pan.set_defaults(command="pan")
+    pan.add_argument(
+        "-i",
+        "--input",
+        required=True,
+        type=Path,
+        help="Path to orthogroups result (directory or file: Orthogroups.txt, Orthogroups.tsv, or two-column tsv).",
+    )
+    pan.add_argument(
+        "-o",
+        "--output-dir",
+        required=True,
+        type=Path,
+        help="Directory to write pan-genome analysis reports (report.md, summary.json, csv/tsv files, and plots/).",
+    )
+    pan.add_argument(
+        "--format",
+        default="auto",
+        choices=["auto", "txt", "nwnet_txt", "orthofinder_tsv", "two_column_tsv"],
+        help="File format of the input. Default: auto.",
+    )
+    pan.add_argument(
+        "--genome-map",
+        default=None,
+        type=Path,
+        help="Optional gene_id -> genome two-column TSV, overriding automatic genome inference.",
+    )
+    pan.add_argument(
+        "--genome-delimiter",
+        default="_",
+        help="Delimiter used to infer genome name from gene id prefix when --genome-map is not given "
+        "(ignored for orthofinder_tsv format, where genome names come from column headers). Default: '_'.",
+    )
+    pan.add_argument("--core-threshold", default=0.99, type=float, help="Minimum genome presence ratio for Core classification. Default: 0.99.")
+    pan.add_argument("--softcore-threshold", default=0.95, type=float, help="Minimum genome presence ratio for SoftCore classification. Default: 0.95.")
+    pan.add_argument("--shell-threshold", default=0.15, type=float, help="Minimum genome presence ratio for Shell classification (below this is Cloud). Default: 0.15.")
+    pan.add_argument("--curve-permutations", default=100, type=int, help="Number of random genome-order permutations for the rarefaction curve. Default: 100.")
+    pan.add_argument("--seed", default=42, type=int, help="Random seed for rarefaction curve sampling and heatmap sub-sampling. Default: 42.")
+    pan.add_argument(
+        "--fit-heaps",
+        dest="fit_heaps",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Fit Heaps' Law to the rarefaction curve to classify the pan-genome as open/closed. Default: true.",
+    )
+    pan.add_argument("--heatmap-sample-frac", default=0.2, type=float, help="Random sampling fraction for Shell/Cloud orthogroups in the presence/absence heatmap. Default: 0.2.")
+    pan.add_argument("--heatmap-core-cap", default=None, type=int, help="Maximum number of Core/SoftCore orthogroups shown in the heatmap (random sample if exceeded). Default: no cap.")
+    pan.add_argument(
+        "--plots",
+        default="all",
+        help="Which plots to generate: 'all', 'none', or a comma-separated subset of {curve,pie,freq,heatmap,private}. Default: all.",
+    )
+    pan.add_argument("--plot-format", default="png", choices=["png", "pdf", "svg"], help="Image format for generated plots. Default: png.")
+    pan.add_argument(
+        "-f",
+        "--force",
+        action="store_true",
+        help="Overwrite existing output directory if it already exists.",
+    )
+
+
 def add_compare_arguments(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     compare = subparsers.add_parser(
         "compare",
@@ -342,6 +430,27 @@ def add_compare_arguments(subparsers: argparse._SubParsersAction[argparse.Argume
         "--force",
         action="store_true",
         help="Overwrite existing output directory if it already exists.",
+    )
+
+
+def pan_parameters_from_args(args: argparse.Namespace) -> PanParameters:
+    return PanParameters(
+        input=args.input,
+        output_dir=args.output_dir,
+        format=args.format,
+        genome_map=args.genome_map,
+        genome_delimiter=args.genome_delimiter,
+        core_threshold=args.core_threshold,
+        softcore_threshold=args.softcore_threshold,
+        shell_threshold=args.shell_threshold,
+        curve_permutations=args.curve_permutations,
+        seed=args.seed,
+        fit_heaps=args.fit_heaps,
+        heatmap_sample_frac=args.heatmap_sample_frac,
+        heatmap_core_cap=args.heatmap_core_cap,
+        plots=args.plots,
+        plot_format=args.plot_format,
+        force=args.force,
     )
 
 

@@ -69,6 +69,7 @@ pip install -e .
 ```bash
 nwnet run --help
 nwnet compare --help
+nwnet pan --help
 ```
 
 NWNet 命令行采用子命令组织：
@@ -76,6 +77,7 @@ NWNet 命令行采用子命令组织：
 ```text
 nwnet run       完整流程：输入蛋白 FASTA，输出 orthogroup 同源簇结果
 nwnet compare   比较两组聚类（Orthogroups）结果之间的一致性与差异
+nwnet pan       对单个聚类结果做泛基因组结构分析（Core/SoftCore/Shell/Cloud、累积曲线、可视化）
 ```
 
 ## 三、基本运行命令
@@ -1431,7 +1433,96 @@ merge_events.tsv     Merge 事件明细
 docs/reports/nwnet-compare-user-guide.zh.md
 ```
 
-## 十七、当前测试状态
+## 十七、pan 子命令：泛基因组结构分析
+
+`nwnet pan` 用于对单个聚类（Orthogroups）结果进行泛基因组（Pan-genome）结构分析，涵盖描述性统计与可视化，典型使用场景包括：
+
+```text
+1. 将 NWNet（或 OrthoFinder 等其他工具）的 Orthogroups 结果分类为 Core / SoftCore / Shell / Cloud；
+2. 评估泛基因组是开放（open）还是封闭（closed）（基于 Heaps' Law 拟合累积曲线）；
+3. 定位每个基因组的私有基因（genome-specific genes），辅助发现组装异常或高度特化的菌株。
+```
+
+相关代码：
+
+```text
+nwnet/parameters.py     add_pan_arguments / PanParameters
+nwnet/cli.py             pan 子命令执行入口
+nwnet/pan/loader.py      基因组归属推断（genome-map / OrthoFinder 列名 / 基因 ID 前缀）
+nwnet/pan/stats.py       Core/SoftCore/Shell/Cloud 分类、单拷贝核心、基因组统计、簇大小分布
+nwnet/pan/curve.py       累积曲线抽样与 Heaps' Law 拟合
+nwnet/pan/plot.py        matplotlib 绘图（累积曲线、分类占比、大小分布、存在缺失热图、私有基因）
+nwnet/pan/report.py      终端摘要 / Markdown 报告 / JSON / CSV / TSV 导出
+```
+
+### 17.1 基本用法
+
+```bash
+nwnet pan \
+    -i path/to/orthogroups_result \
+    -o ./pan_report
+```
+
+### 17.2 主要参数
+
+```text
+-i, --input              Orthogroups 结果路径（文件或目录），必需
+-o, --output-dir         报告输出目录，必需
+--format                 auto / txt / nwnet_txt / orthofinder_tsv / two_column_tsv，默认 auto
+--genome-map             可选的 gene_id<TAB>genome 两列映射文件，优先于自动推断
+--genome-delimiter       自动推断基因组前缀时尝试的分隔符（默认 "_"，若无法产生合理分组会自动尝试 "|"）
+--core-threshold         Core 分类阈值，默认 0.99
+--softcore-threshold     SoftCore 分类阈值，默认 0.95
+--shell-threshold        Shell 分类阈值（低于此即 Cloud），默认 0.15
+--curve-permutations     累积曲线随机排列次数，默认 100
+--seed                   随机种子（累积曲线抽样与热图抽样共用），默认 42
+--fit-heaps / --no-fit-heaps   是否拟合 Heaps' Law，默认拟合
+--heatmap-sample-frac    热图中 Shell/Cloud 簇的随机抽样比例，默认 0.2
+--heatmap-core-cap       热图中 Core/SoftCore 簇的最多展示数量，默认不限制
+--plots                  all / none / 逗号分隔子集 {curve,pie,freq,heatmap,private}，默认 all
+--plot-format            png / pdf / svg，默认 png
+-f, --force              输出目录已存在且非空时强制覆盖
+```
+
+### 17.3 基因组归属推断
+
+```text
+1. 若提供 --genome-map：优先使用该文件的映射（必须覆盖全部基因，否则报错）；
+2. 否则若输入为 OrthoFinder 矩阵格式（orthofinder_tsv）：直接使用表头列名作为基因组名；
+3. 否则按 --genome-delimiter 对基因 ID 取前缀作为基因组名；若指定的分隔符无法产生
+   合理分组（distinct 前缀数 <= 1 或 >= 基因总数），会自动尝试常见分隔符（如 "|"）；
+   仍无法推断时报错，提示改用 --genome-map。
+```
+
+### 17.4 分类与统计指标
+
+```text
+Core       基因组存在覆盖率 >= core-threshold（默认 99%）
+SoftCore   基因组存在覆盖率 >= softcore-threshold（默认 95%）
+Shell      基因组存在覆盖率 >= shell-threshold（默认 15%）
+Cloud      基因组存在覆盖率 < shell-threshold
+```
+
+此外还计算：单拷贝 Core OG 数量、簇大小分布（singleton / 2-5 / 6-20 / 21-100 / >100）、每个基因组的总基因数/参与 OG 数/私有基因数，以及基于 Heaps' Law（`pan_size(N) = kappa * N^gamma`）对累积曲线的拟合，用 gamma 值判断泛基因组是 open 还是 closed。
+
+### 17.5 输出内容
+
+```text
+终端摘要                       始终打印
+report.md                      完整 Markdown 报告
+summary.json                   结构化摘要，便于脚本解析
+gene_presence_absence.csv      OG x 基因组 存在/缺失矩阵（类似 Roary 输出）
+private_genes_per_genome.tsv   每个基因组的私有基因/私有 OG 明细
+plots/rarefaction_curve.png    Pan/Core 累积曲线（含 Heaps' Law 拟合曲线）
+plots/pan_categories.png       Core/SoftCore/Shell/Cloud 占比饼图与柱状图
+plots/og_size_distribution.png OG 大小分布直方图
+plots/presence_heatmap.png     基因存在/缺失热图（Shell/Cloud 按比例随机抽样）
+plots/private_genes_per_genome.png  每基因组私有基因数量柱状图
+```
+
+以上文件均在指定 `-o/--output-dir` 时生成；`--plots none` 可跳过所有绘图，仅生成文本/表格类报告。
+
+## 十八、当前测试状态
 
 当前单元测试命令：
 
@@ -1442,6 +1533,6 @@ python -m unittest discover -s tests -v
 当前测试结果：
 
 ```text
-Ran 90 tests
+Ran 104 tests
 OK
 ```

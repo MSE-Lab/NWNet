@@ -4,7 +4,9 @@ version = "0.1.0"
 description = "Small-world network based protein orthogroup inference pipeline."
 requires-python = ">=3.10"
 dependencies = [
-  "igraph>=0.11"
+  "igraph>=0.11",
+  "numpy>=1.24",
+  "matplotlib>=3.7"
 ]
 authors = [
   { name = "NWNet contributors" }
