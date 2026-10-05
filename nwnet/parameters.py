@@ -218,7 +218,19 @@ def add_pipeline_arguments(subparsers: argparse._SubParsersAction[argparse.Argum
     run.add_argument("--min-identity", default=20.0, type=float, help="Minimum percent identity retained as a hit. Default: 20.0.")
     run.add_argument("--min-coverage", default=0.5, type=float, help="Minimum coverage retained as a hit. Default: 0.5.")
     run.add_argument("--max-evalue", default=1e-5, type=float, help="Maximum e-value retained as a hit. Default: 1e-5.")
-    run.add_argument("--weighting", default="identity", choices=["identity", "bitscore", "evalue"], help="Edge weighting strategy. Default: identity.")
+    run.add_argument(
+        "--weighting",
+        default="identity",
+        choices=["identity", "bitscore", "evalue", "normalized_bitscore"],
+        help=(
+            "Edge weighting strategy. 'normalized_bitscore' applies an OrthoFinder-style "
+            "length- and genome-pair-bias-corrected bitscore (fit per directed genome pair "
+            "on the initial network, then reused for cross-CC edges in Stage 2); it is most "
+            "useful for datasets with large length/evolutionary-distance differences across "
+            "genomes (e.g. cross-domain QfO-style references), and may be ineffective or "
+            "even harmful on closely related genomes. Default: identity."
+        ),
+    )
     run.add_argument("--force", action="store_true", help="Rerun completed resumable jobs and allow reuse of an output directory with existing final results.")
     run.add_argument(
         "--unassigned-makeup",

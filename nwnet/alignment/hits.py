@@ -27,6 +27,12 @@ def compute_weight(identity: float, bitscore: float, evalue: float, weighting: s
         if evalue <= 0:
             return 300.0
         return -math.log10(evalue)
+    if weighting == "normalized_bitscore":
+        # Normalization needs per-genome-pair global context (fit a/b across many hits),
+        # which this single-hit, context-free function cannot provide. Hits are written
+        # with the raw bitscore as a temporary weight; a later post-processing pass
+        # (see nwnet/weighting/normalized_bitscore.py) rewrites the weight column in place.
+        return bitscore
     raise ValueError(f"Unsupported weighting strategy: {weighting}")
 
 
@@ -78,6 +84,8 @@ def parse_backend_hits(
                     evalue=evalue,
                     bitscore=bitscore,
                     weight=compute_weight(identity, bitscore, evalue, weighting),
+                    query_length=query_length,
+                    subject_length=subject_length,
                 )
             )
     return hits
@@ -130,6 +138,8 @@ def parse_indexed_backend_hits(
                     evalue=evalue,
                     bitscore=bitscore,
                     weight=compute_weight(identity, bitscore, evalue, weighting),
+                    query_length=query_length,
+                    subject_length=subject_length,
                 )
             )
     return hits
@@ -148,6 +158,8 @@ def write_hits(path: Path, hits: Iterable[AlignmentHit]) -> None:
             "evalue",
             "bitscore",
             "weight",
+            "query_length",
+            "subject_length",
         ],
         (
             [
@@ -160,6 +172,8 @@ def write_hits(path: Path, hits: Iterable[AlignmentHit]) -> None:
                 f"{hit.evalue:.6g}",
                 f"{hit.bitscore:.6g}",
                 f"{hit.weight:.6g}",
+                f"{hit.query_length:.6g}",
+                f"{hit.subject_length:.6g}",
             ]
             for hit in hits
         ),
@@ -184,6 +198,12 @@ def iter_hits(path: Path):
         if missing:
             raise HitFormatError(f"Missing fields in {path}: {', '.join(missing)}")
         index = {field: header.index(field) for field in required}
+        has_lengths = "query_length" in header and "subject_length" in header
+        if has_lengths:
+            length_index = {
+                "query_length": header.index("query_length"),
+                "subject_length": header.index("subject_length"),
+            }
         for raw_line in handle:
             fields = raw_line.rstrip("\n").split("\t")
             if len(fields) < len(header):
@@ -198,6 +218,8 @@ def iter_hits(path: Path):
                 evalue=float(fields[index["evalue"]]),
                 bitscore=float(fields[index["bitscore"]]),
                 weight=float(fields[index["weight"]]),
+                query_length=float(fields[length_index["query_length"]]) if has_lengths else 0.0,
+                subject_length=float(fields[length_index["subject_length"]]) if has_lengths else 0.0,
             )
 
 

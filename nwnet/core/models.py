@@ -32,6 +32,8 @@ class AlignmentHit:
     evalue: float
     bitscore: float
     weight: float
+    query_length: float = 0.0
+    subject_length: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)

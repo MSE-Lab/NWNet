@@ -44,6 +44,7 @@ from .representatives import (
     write_representatives,
 )
 from .sequences import extract_sequences, write_indexed_fasta
+from nwnet.weighting.normalized_bitscore import load_normalization_params, normalize_bitscore
 
 
 def run_pipeline(parameters: NetworkOptimizationParameters) -> dict[str, object]:
@@ -128,8 +129,26 @@ def run_pipeline(parameters: NetworkOptimizationParameters) -> dict[str, object]
         write_representative_fasta(output_dir / "representatives.faa", parameters.sequence_fasta, representatives, proteins)
         log(f"Wrote representatives FASTA: {output_dir / 'representatives.faa'}")
 
+    ab_by_pair: dict[tuple[int, int], tuple[float, float]] = {}
+    fallback_ab = (0.5, 0.0)
+    if parameters.weighting == "normalized_bitscore":
+        normalization_params_path = parameters.input_network.parent / "normalization_params.json"
+        if normalization_params_path.exists():
+            ab_by_pair, fallback_ab = load_normalization_params(normalization_params_path)
+            log(
+                f"Loaded normalized bitscore fit parameters for cross-CC edges: "
+                f"genome_pairs={len(ab_by_pair)} (fallback a={fallback_ab[0]}, b={fallback_ab[1]})"
+            )
+        else:
+            log(
+                f"WARNING: weighting=normalized_bitscore but {normalization_params_path} is missing; "
+                f"cross-CC edges will use fixed fallback (a={fallback_ab[0]}, b={fallback_ab[1]})"
+            )
+
     protein_to_cc = cc_lookup(components)
-    representative_edges = run_representative_alignment(parameters, representatives, proteins, protein_to_cc)
+    representative_edges = run_representative_alignment(
+        parameters, representatives, proteins, protein_to_cc, ab_by_pair, fallback_ab
+    )
     write_edge_details(output_dir / "representative_hits.tsv", representative_edges)
     representative_edge_count = len(representative_edges)
     log(f"Representative bridge edges: {representative_edge_count}")
@@ -160,7 +179,7 @@ def run_pipeline(parameters: NetworkOptimizationParameters) -> dict[str, object]
     ]
     cc_pair_job_count = len(cc_jobs)
     log(f"Cross-CC all-to-all jobs: {cc_pair_job_count}")
-    cc_pair_edges = run_cc_pair_jobs(parameters, cc_jobs, components, proteins)
+    cc_pair_edges = run_cc_pair_jobs(parameters, cc_jobs, components, proteins, ab_by_pair, fallback_ab)
     cc_pair_edge_count = len(cc_pair_edges)
     log(f"Cross-CC added edges: {cc_pair_edge_count}")
     del components, component_by_id, component_sets, protein_to_cc, proteins
@@ -271,6 +290,8 @@ def run_representative_alignment(
     representatives,
     proteins: dict[int, ProteinInfo],
     protein_to_cc: dict[int, int],
+    ab_by_pair: dict[tuple[int, int], tuple[float, float]] | None = None,
+    fallback_ab: tuple[float, float] = (0.5, 0.0),
 ) -> list[EdgeRecord]:
     if len(representatives) < 2:
         log("Representative alignment skipped: fewer than 2 representatives")
@@ -298,11 +319,12 @@ def run_representative_alignment(
     for hit in hits:
         if protein_to_cc[hit.query_protein_index] == protein_to_cc[hit.subject_protein_index]:
             continue
+        weight = _resolve_weight(hit, parameters.weighting, ab_by_pair, fallback_ab)
         edges.append(
             EdgeRecord(
                 hit.query_protein_index,
                 hit.subject_protein_index,
-                hit.weight,
+                weight,
                 hit.identity,
                 hit.coverage,
                 hit.evalue,
@@ -314,11 +336,30 @@ def run_representative_alignment(
     return deduplicated
 
 
+def _resolve_weight(
+    hit,
+    weighting: str,
+    ab_by_pair: dict[tuple[int, int], tuple[float, float]] | None,
+    fallback_ab: tuple[float, float],
+) -> float:
+    """Resolve the final edge weight for a hit. For `normalized_bitscore`, `hit.weight` is a
+    temporary raw-bitscore placeholder (see `compute_weight`); it is rewritten here using the
+    (a, b) fit for the hit's directed genome pair, falling back to a fixed (a, b) when the pair
+    is not covered by the Stage 1 fit (e.g. sparse small-world graphs).
+    """
+    if weighting != "normalized_bitscore":
+        return hit.weight
+    a, b = (ab_by_pair or {}).get((hit.query_genome_index, hit.subject_genome_index), fallback_ab)
+    return normalize_bitscore(hit.bitscore, hit.query_length, hit.subject_length, a, b)
+
+
 def run_cc_pair_jobs(
     parameters: NetworkOptimizationParameters,
     jobs: list[CcPairJob],
     components: list[ConnectedComponentInfo],
     proteins: dict[int, ProteinInfo],
+    ab_by_pair: dict[tuple[int, int], tuple[float, float]] | None = None,
+    fallback_ab: tuple[float, float] = (0.5, 0.0),
 ) -> list[WeightedEdge]:
     if not jobs:
         return []
@@ -379,11 +420,12 @@ def run_cc_pair_jobs(
         ):
             continue
         for hit in read_hits(job_dir / "hits.tsv"):
+            weight = _resolve_weight(hit, parameters.weighting, ab_by_pair, fallback_ab)
             edges.append(
                 EdgeRecord(
                     hit.query_protein_index,
                     hit.subject_protein_index,
-                    hit.weight,
+                    weight,
                     hit.identity,
                     hit.coverage,
                     hit.evalue,
