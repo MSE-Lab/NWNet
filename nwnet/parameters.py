@@ -10,6 +10,7 @@ class InitialNetworkParameters:
     input_dir: Path
     output_dir: Path
     align_method: str = "diamond"
+    diamond_mode: str = "more-sensitive"
     cpus: int = 1
     k: int | None = None
     p: float = 0.2
@@ -31,6 +32,7 @@ class NetworkOptimizationParameters:
     alignments_dir: Path | None = None
     comparison_jobs_tsv: Path | None = None
     align_method: str = "diamond"
+    diamond_mode: str = "more-sensitive"
     cpus: int = 1
     network_method: str = "GBR_MAD"
     rbh_parallel_jobs: int | None = None
@@ -78,6 +80,7 @@ class OrthogroupParameters:
     output_dir: Path
     sequence_fasta: Path | None = None
     align_method: str = "diamond"
+    diamond_mode: str = "more-sensitive"
     cpus: int = 1
     benchmark_export: str = "none"
     softcore_rescue: bool = True
@@ -158,6 +161,7 @@ class PipelineParameters:
     input_dir: Path
     output_dir: Path
     align_method: str = "diamond"
+    diamond_mode: str = "more-sensitive"
     cpus: int = 1
     k: int | None = None
     p: float = 0.2
@@ -211,6 +215,16 @@ def add_pipeline_arguments(subparsers: argparse._SubParsersAction[argparse.Argum
     run.add_argument("--input-dir", required=True, type=Path, help="Directory containing protein FASTA files; each file represents one genome.")
     run.add_argument("--output-dir", required=True, type=Path, help="Pipeline output directory.")
     run.add_argument("--align-method", default="diamond", choices=["diamond", "blastp", "mmseqs2"], help="Alignment method used wherever sequence comparison is needed. Default: diamond.")
+    run.add_argument(
+        "--diamond-mode",
+        default="more-sensitive",
+        choices=["fast", "mid-sensitive", "sensitive", "more-sensitive"],
+        help=(
+            "DIAMOND sensitivity mode (only used when --align-method diamond). "
+            "'fast' uses DIAMOND's default (no sensitivity flag); 'more-sensitive' matches. "
+            "Default: more-sensitive."
+        ),
+    )
     run.add_argument("--cpus", default=1, type=int, help="Total CPU budget shared by pipeline stages. Default: 1.")
     run.add_argument("--k", default=None, type=int, help="Small-world neighborhood size. Default: n/4; odd values are adjusted when possible.")
     run.add_argument("--p", default=0.2, type=float, help="Newman-Watts-Strogatz random long-range edge probability. Default: 0.2.")
@@ -694,6 +708,7 @@ def pipeline_parameters_from_args(args: argparse.Namespace) -> PipelineParameter
         input_dir=args.input_dir,
         output_dir=args.output_dir,
         align_method=args.align_method,
+        diamond_mode=args.diamond_mode,
         cpus=args.cpus,
         k=args.k,
         p=args.p,
@@ -787,6 +802,7 @@ def orthogroup_parameters(parameters: PipelineParameters) -> OrthogroupParameter
         output_dir=parameters.output_dir / "Orthogroups",
         sequence_fasta=intermediate_root / "mappings" / "protein_sequences.faa",
         align_method=parameters.align_method,
+        diamond_mode=parameters.diamond_mode,
         cpus=parameters.cpus,
         benchmark_export=parameters.benchmark_export,
         softcore_rescue=parameters.softcore_rescue,
@@ -803,6 +819,7 @@ def initial_parameters(parameters: PipelineParameters) -> InitialNetworkParamete
         input_dir=parameters.input_dir,
         output_dir=intermediates_dir(parameters),
         align_method=parameters.align_method,
+        diamond_mode=parameters.diamond_mode,
         cpus=parameters.cpus,
         k=parameters.k,
         p=parameters.p,
@@ -826,6 +843,7 @@ def network_optimization_parameters(parameters: PipelineParameters) -> NetworkOp
         alignments_dir=intermediate_root / "alignments",
         comparison_jobs_tsv=intermediate_root / "manifests" / "comparison_jobs.tsv",
         align_method=parameters.align_method,
+        diamond_mode=parameters.diamond_mode,
         cpus=parameters.cpus,
         network_method=parameters.network_method,
         rbh_parallel_jobs=parameters.rbh_parallel_jobs,

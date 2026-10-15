@@ -7,8 +7,21 @@ from nwnet.alignment.base import BackendUnavailableError, SearchBackend, run_com
 from nwnet.core.io_utils import ensure_dir
 
 
+SENSITIVITY_FLAGS: dict[str, str | None] = {
+    "fast": None,
+    "mid-sensitive": "--mid-sensitive",
+    "sensitive": "--sensitive",
+    "more-sensitive": "--more-sensitive",
+}
+
+
 class DiamondBackend(SearchBackend):
     name = "diamond"
+
+    def __init__(self, diamond_mode: str = "more-sensitive") -> None:
+        if diamond_mode not in SENSITIVITY_FLAGS:
+            raise ValueError(f"Unsupported diamond_mode: {diamond_mode}")
+        self.diamond_mode = diamond_mode
 
     def check_available(self) -> None:
         if shutil.which("diamond") is None:
@@ -52,32 +65,33 @@ class DiamondBackend(SearchBackend):
 
     def search_database(self, query_fasta: Path, db_prefix: Path, raw_hits: Path, threads: int, evalue: float) -> Path:
         ensure_dir(raw_hits.parent)
-        run_command(
-            [
-                "diamond",
-                "blastp",
-                "--query",
-                str(query_fasta),
-                "--db",
-                str(db_prefix),
-                "--threads",
-                str(threads),
-                "--evalue",
-                str(evalue),
-                "--out",
-                str(raw_hits),
-                "--outfmt",
-                "6",
-                "qseqid",
-                "sseqid",
-                "pident",
-                "length",
-                "qlen",
-                "slen",
-                "evalue",
-                "bitscore",
-            ]
-        )
+        command = ["diamond", "blastp", "--max-target-seqs", "500"]
+        flag = SENSITIVITY_FLAGS[self.diamond_mode]
+        if flag is not None:
+            command.append(flag)
+        command += [
+            "--query",
+            str(query_fasta),
+            "--db",
+            str(db_prefix),
+            "--threads",
+            str(threads),
+            "--evalue",
+            str(evalue),
+            "--out",
+            str(raw_hits),
+            "--outfmt",
+            "6",
+            "qseqid",
+            "sseqid",
+            "pident",
+            "length",
+            "qlen",
+            "slen",
+            "evalue",
+            "bitscore",
+        ]
+        run_command(command)
         return raw_hits
 
 

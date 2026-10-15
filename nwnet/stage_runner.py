@@ -43,6 +43,7 @@ def network_optimization_parameters_from_json(data: dict[str, object]) -> Networ
         alignments_dir=Path(str(data["alignments_dir"])) if data.get("alignments_dir") is not None else None,
         comparison_jobs_tsv=Path(str(data["comparison_jobs_tsv"])) if data.get("comparison_jobs_tsv") is not None else None,
         align_method=str(data.get("align_method", "diamond")),
+        diamond_mode=str(data.get("diamond_mode", "more-sensitive")),
         cpus=int(data.get("cpus", 1)),
         network_method=str(data.get("network_method", "GBR_MAD")),
         rbh_parallel_jobs=int(raw_rbh_parallel_jobs) if raw_rbh_parallel_jobs is not None else None,

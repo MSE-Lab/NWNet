@@ -142,6 +142,7 @@ def rescue_softcore_clusters(
     sequence_fasta: Path | None,
     rescue_dir: Path,
     align_method: str = "diamond",
+    diamond_mode: str = "more-sensitive",
     cpus: int = 1,
     coverage_threshold: float = 0.95,
     single_copy_threshold: float = 0.90,
@@ -222,7 +223,7 @@ def rescue_softcore_clusters(
     write_fasta(rep_fasta_path, rep_entries)
 
     try:
-        backend: SearchBackend = get_backend(align_method)
+        backend: SearchBackend = get_backend(align_method, diamond_mode)
     except Exception as exc:
         log(f"Search backend '{align_method}' unavailable: {exc}")
         return clusters, []

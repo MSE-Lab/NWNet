@@ -79,7 +79,7 @@ def run_pipeline(parameters: InitialNetworkParameters) -> dict[str, object]:
     log(f"Genome-pair comparison jobs: total={len(jobs)}, pending={len(pending_jobs)}")
     log(f"CPU layout: parallel_jobs={layout.parallel_jobs}, threads_per_job={layout.threads_per_job}, used_cpus={layout.used_cpus}")
 
-    backend = get_backend(parameters.align_method)
+    backend = get_backend(parameters.align_method, parameters.diamond_mode)
     if pending_jobs:
         log(f"Running genome-pair alignments with {parameters.align_method}")
         backend.check_available()
@@ -439,4 +439,5 @@ def make_alignment_parameters(parameters: InitialNetworkParameters) -> dict[str,
         "max_evalue": parameters.max_evalue,
         "weighting": parameters.weighting,
         "align_method": parameters.align_method,
+        "diamond_mode": parameters.diamond_mode,
     }

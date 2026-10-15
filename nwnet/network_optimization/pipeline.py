@@ -296,7 +296,7 @@ def run_representative_alignment(
     if len(representatives) < 2:
         log("Representative alignment skipped: fewer than 2 representatives")
         return []
-    backend = get_backend(parameters.align_method)
+    backend = get_backend(parameters.align_method, parameters.diamond_mode)
     backend.check_available()
     log(f"Running representative alignment with {len(representatives)} representatives")
     raw_hits = backend.search(
@@ -379,7 +379,7 @@ def run_cc_pair_jobs(
     log(f"Cross-CC all-to-all pending jobs: {len(pending)}/{len(jobs)}")
     log(f"Cross-CC CPU layout: parallel_jobs={layout.parallel_jobs}, threads_per_job={layout.threads_per_job}, used_cpus={layout.used_cpus}")
     if pending:
-        backend = get_backend(parameters.align_method)
+        backend = get_backend(parameters.align_method, parameters.diamond_mode)
         backend.check_available()
         component_by_id = {component.cc_id: component for component in components}
         genome_by_index = {index: protein.genome_index for index, protein in proteins.items()}
@@ -567,6 +567,7 @@ def make_alignment_parameters(parameters: NetworkOptimizationParameters) -> dict
         "max_evalue": parameters.max_evalue,
         "weighting": parameters.weighting,
         "align_method": parameters.align_method,
+        "diamond_mode": parameters.diamond_mode,
     }
 
 
