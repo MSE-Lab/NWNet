@@ -46,6 +46,8 @@ Python 依赖：
 
 ```text
 igraph>=0.11
+numpy>=1.24
+matplotlib>=3.7
 ```
 
 外部工具：

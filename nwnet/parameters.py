@@ -221,7 +221,8 @@ def add_pipeline_arguments(subparsers: argparse._SubParsersAction[argparse.Argum
         choices=["fast", "mid-sensitive", "sensitive", "more-sensitive"],
         help=(
             "DIAMOND sensitivity mode (only used when --align-method diamond). "
-            "'fast' uses DIAMOND's default (no sensitivity flag); 'more-sensitive' matches. "
+            "'fast' uses DIAMOND's default (no sensitivity flag); the other modes pass the "
+            "matching --mid-sensitive/--sensitive/--more-sensitive flag to DIAMOND. "
             "Default: more-sensitive."
         ),
     )

@@ -2,14 +2,41 @@
 name = "nwnet"
 version = "0.1.0"
 description = "Small-world network based protein orthogroup inference pipeline."
+readme = "README.md"
 requires-python = ">=3.10"
+license = { text = "GPL-3.0-or-later" }
+authors = [
+  { name = "NWNet contributors" }
+]
+keywords = [
+  "orthology",
+  "orthogroup",
+  "small-world network",
+  "MCL",
+  "DIAMOND",
+  "bioinformatics",
+  "clustering",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Science/Research",
+  "Topic :: Scientific/Engineering :: Bio-Informatics",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)",
+  "Operating System :: POSIX :: Linux",
+  "Operating System :: MacOS",
+]
+
+[project.urls]
+Homepage = "https://github.com/MSE-Lab/nwnet"
+
 dependencies = [
   "igraph>=0.11",
   "numpy>=1.24",
   "matplotlib>=3.7"
-]
-authors = [
-  { name = "NWNet contributors" }
 ]
 
 [project.scripts]
