@@ -31,7 +31,7 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/MSE-Lab/nwnet"
+Homepage = "https://github.com/MSE-Lab/NWNet"
 
 dependencies = [
   "igraph>=0.11",

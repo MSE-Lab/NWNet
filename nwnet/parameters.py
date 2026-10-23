@@ -34,7 +34,7 @@ class NetworkOptimizationParameters:
     align_method: str = "diamond"
     diamond_mode: str = "more-sensitive"
     cpus: int = 1
-    network_method: str = "GBR_MAD"
+    network_method: str = "RBH"
     rbh_parallel_jobs: int | None = None
     min_weight: float = 0.2
     min_cc_size_for_representatives: int = 5
@@ -172,7 +172,7 @@ class PipelineParameters:
     weighting: str = "identity"
     force: bool = False
     unassigned_makeup: bool = True
-    network_method: str = "GBR_MAD"
+    network_method: str = "RBH"
     rbh_parallel_jobs: int | None = None
     min_weight: float = 0.2
     min_cc_size_for_representatives: int = 5
@@ -254,7 +254,7 @@ def add_pipeline_arguments(subparsers: argparse._SubParsersAction[argparse.Argum
         default=True,
         help="Perform makeup alignment for unassigned/orphan proteins after small-world genome-pair alignment. Default: true.",
     )
-    run.add_argument("--network-method", default="GBR_MAD", type=parse_network_method, metavar="{RBH,cutoff,GBR,GBR_MAD}", help="Base network filtering method. GBR uses OrthoFinder-like dynamic query thresholds. GBR_MAD is GBR with a robust median/MAD fallback threshold for queries without any RBH (instead of zeroing out all their edges). Default: GBR_MAD.")
+    run.add_argument("--network-method", default="RBH", type=parse_network_method, metavar="{RBH,cutoff,GBR,GBR_MAD}", help="Base network filtering method. RBH keeps only reciprocal best hits; GBR uses OrthoFinder-like dynamic query thresholds; GBR_MAD is GBR with a robust median/MAD fallback threshold for queries without any RBH. Default: RBH.")
     run.add_argument(
         "--rbh-parallel-jobs",
         default=None,
