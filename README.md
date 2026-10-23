@@ -57,7 +57,10 @@ Run `nwnet run --help` for the complete list of options.
 
 ## Documentation
 
-Detailed documentation (in Chinese) is available in [`docs/README.zh.md`](docs/README.zh.md).
+- [`nwnet run` user guide](docs/nwnet-run-user-guide.md) — the orthology inference pipeline
+- [`nwnet compare` user guide](docs/nwnet-compare-user-guide.md) — compare two orthogroup sets
+- [`nwnet pan` user guide](docs/nwnet-pan-user-guide.md) — pangenome analysis
+- [`nwnet phylo` user guide](docs/nwnet-phylo-user-guide.md) — species-tree reconstruction
 
 ## Citation
 
