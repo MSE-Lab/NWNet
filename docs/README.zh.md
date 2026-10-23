@@ -91,7 +91,7 @@ nwnet phylo     基于单拷贝核心基因构建简单的 supermatrix 物种树
 nwnet run \
   --input-dir /path/to/faa \
   --output-dir /path/to/result \
-  --cpus 32
+  --threads 32
 ```
 
 使用 GBR 网络方法和全局 MCL 的测试命令：
@@ -100,7 +100,7 @@ nwnet run \
 nwnet run \
   --input-dir /path/to/faa \
   --output-dir /path/to/result_gbr_global \
-  --cpus 32 \
+  --threads 32 \
   --network-method GBR \
   --mcl-mode global \
   --inflation 1.2
@@ -402,7 +402,7 @@ genome B -> genome A
 并行策略：
 
 ```text
---cpus 给出总 CPU 数
+--threads 给出总线程数
 程序自动拆分 parallel_jobs 和 threads_per_job
 单任务线程数最小 1，默认最大 4
 ```
@@ -433,7 +433,7 @@ genome B -> genome A
 默认：
 
 ```text
-identity
+normalized_bitscore
 ```
 
 ### 7.5 断点续跑
@@ -779,10 +779,10 @@ Adaptive MCL 需要在 Python 中分析 CC 结构，但不会一次性读入完�
 MCL 线程数：
 
 ```text
---cpus
+--threads
 ```
 
-即 global MCL 会把总 CPU 数作为 MCL 线程数。
+即 global MCL 会把总线程数作为 MCL 线程数。
 
 输出：
 
@@ -1120,11 +1120,11 @@ proteinA<TAB>proteinB
 
 ```text
 --align-method   diamond / blastp / mmseqs2，默认 diamond
---cpus           总 CPU 数
+--threads           总线程数
 --min-identity   默认 20.0
 --min-coverage   默认 0.5
 --max-evalue     默认 1e-5
---weighting      identity / bitscore / evalue / normalized_bitscore，默认 identity
+--weighting      identity / bitscore / evalue / normalized_bitscore，默认 normalized_bitscore
 ```
 
 ### 11.3 小世界网络参数
@@ -1180,7 +1180,7 @@ output/nwnet.log
 
 ```text
 输入目录、输出目录
-CPU 数
+线程数
 比对工具
 MCL 模式
 preflight 结果
@@ -1242,7 +1242,7 @@ status.json 是否为 done
 nwnet run \
   --input-dir test_faa \
   --output-dir test_result \
-  --cpus 8
+  --threads 8
 ```
 
 ### 14.2 对比 RBH 与 GBR
@@ -1251,7 +1251,7 @@ nwnet run \
 nwnet run \
   --input-dir test_faa \
   --output-dir result_rbh \
-  --cpus 32 \
+  --threads 32 \
   --network-method rbh
 ```
 
@@ -1259,7 +1259,7 @@ nwnet run \
 nwnet run \
   --input-dir test_faa \
   --output-dir result_gbr \
-  --cpus 32 \
+  --threads 32 \
   --network-method GBR
 ```
 
@@ -1269,7 +1269,7 @@ nwnet run \
 nwnet run \
   --input-dir test_faa \
   --output-dir result_global \
-  --cpus 32 \
+  --threads 32 \
   --mcl-mode global \
   --inflation 1.2
 ```
@@ -1278,7 +1278,7 @@ nwnet run \
 nwnet run \
   --input-dir test_faa \
   --output-dir result_adaptive \
-  --cpus 32 \
+  --threads 32 \
   --mcl-mode adaptive
 ```
 
@@ -1288,7 +1288,7 @@ nwnet run \
 nwnet run \
   --input-dir test_faa \
   --output-dir result_benchmark \
-  --cpus 32 \
+  --threads 32 \
   --benchmark-export pairwise
 ```
 
@@ -1306,7 +1306,7 @@ nwnet/
     models.py            通用数据结构
     io_utils.py          通用 IO
     memory.py            阶段间内存释放与 Linux malloc_trim
-    scheduler.py         CPU 自动调度
+    scheduler.py         线程自动调度
     progress.py          日志和进度条
     signatures.py        节点集合签名
 

@@ -40,7 +40,7 @@ def run_pipeline(parameters: PipelineParameters) -> dict[str, object]:
     log(f"Log file: {parameters.output_dir / 'nwnet.log'}")
     log(f"Input FASTA directory: {parameters.input_dir}")
     log(f"Output directory: {parameters.output_dir}")
-    log(f"CPUs: {parameters.cpus}")
+    log(f"threads: {parameters.threads}")
     log(f"Alignment method: {parameters.align_method}")
     log(f"MCL mode: {parameters.mcl_mode}")
     log(f"Intermediates directory: {intermediates_dir(parameters)}")

@@ -11,14 +11,14 @@ class InitialNetworkParameters:
     output_dir: Path
     align_method: str = "diamond"
     diamond_mode: str = "more-sensitive"
-    cpus: int = 1
+    threads: int = 1
     k: int | None = None
     p: float = 0.2
     seed: int = 42
     min_identity: float = 20.0
     min_coverage: float = 0.5
     max_evalue: float = 1e-5
-    weighting: str = "identity"
+    weighting: str = "normalized_bitscore"
     force: bool = False
     unassigned_makeup: bool = True
 
@@ -33,7 +33,7 @@ class NetworkOptimizationParameters:
     comparison_jobs_tsv: Path | None = None
     align_method: str = "diamond"
     diamond_mode: str = "more-sensitive"
-    cpus: int = 1
+    threads: int = 1
     network_method: str = "RBH"
     rbh_parallel_jobs: int | None = None
     min_weight: float = 0.2
@@ -46,7 +46,7 @@ class NetworkOptimizationParameters:
     min_identity: float = 20.0
     min_coverage: float = 0.5
     max_evalue: float = 1e-5
-    weighting: str = "identity"
+    weighting: str = "normalized_bitscore"
     force: bool = False
 
 
@@ -68,7 +68,7 @@ class MclParameters:
     post_mcl_refinement: bool = True
     post_mcl_min_connectivity: float = 0.5
     post_mcl_min_genome_jaccard: float = 0.8
-    cpus: int = 1
+    threads: int = 1
     force: bool = False
 
 
@@ -81,7 +81,7 @@ class OrthogroupParameters:
     sequence_fasta: Path | None = None
     align_method: str = "diamond"
     diamond_mode: str = "more-sensitive"
-    cpus: int = 1
+    threads: int = 1
     benchmark_export: str = "none"
     softcore_rescue: bool = True
     softcore_coverage_threshold: float = 0.95
@@ -162,14 +162,14 @@ class PipelineParameters:
     output_dir: Path
     align_method: str = "diamond"
     diamond_mode: str = "more-sensitive"
-    cpus: int = 1
+    threads: int = 1
     k: int | None = None
     p: float = 0.2
     seed: int = 42
     min_identity: float = 20.0
     min_coverage: float = 0.5
     max_evalue: float = 1e-5
-    weighting: str = "identity"
+    weighting: str = "normalized_bitscore"
     force: bool = False
     unassigned_makeup: bool = True
     network_method: str = "RBH"
@@ -226,7 +226,7 @@ def add_pipeline_arguments(subparsers: argparse._SubParsersAction[argparse.Argum
             "Default: more-sensitive."
         ),
     )
-    run.add_argument("--cpus", default=1, type=int, help="Total CPU budget shared by pipeline stages. Default: 1.")
+    run.add_argument("--threads", default=1, type=int, help="Total thread budget shared by pipeline stages. Default: 1.")
     run.add_argument("--k", default=None, type=int, help="Small-world neighborhood size. Default: n/4; odd values are adjusted when possible.")
     run.add_argument("--p", default=0.2, type=float, help="Newman-Watts-Strogatz random long-range edge probability. Default: 0.2.")
     run.add_argument("--seed", default=42, type=int, help="Random seed for small-world genome graph construction. Default: 42.")
@@ -235,7 +235,7 @@ def add_pipeline_arguments(subparsers: argparse._SubParsersAction[argparse.Argum
     run.add_argument("--max-evalue", default=1e-5, type=float, help="Maximum e-value retained as a hit. Default: 1e-5.")
     run.add_argument(
         "--weighting",
-        default="identity",
+        default="normalized_bitscore",
         choices=["identity", "bitscore", "evalue", "normalized_bitscore"],
         help=(
             "Edge weighting strategy. 'normalized_bitscore' applies an OrthoFinder-style "
@@ -243,7 +243,7 @@ def add_pipeline_arguments(subparsers: argparse._SubParsersAction[argparse.Argum
             "on the initial network, then reused for cross-CC edges in Stage 2); it is most "
             "useful for datasets with large length/evolutionary-distance differences across "
             "genomes (e.g. cross-domain QfO-style references), and may be ineffective or "
-            "even harmful on closely related genomes. Default: identity."
+            "even harmful on closely related genomes. Default: normalized_bitscore."
         ),
     )
     run.add_argument("--force", action="store_true", help="Rerun completed resumable jobs and allow reuse of an output directory with existing final results.")
@@ -259,7 +259,7 @@ def add_pipeline_arguments(subparsers: argparse._SubParsersAction[argparse.Argum
         "--rbh-parallel-jobs",
         default=None,
         type=int,
-        help="Genome-pair RBH jobs to process at once when completed alignment jobs are available. Default: half of --cpus.",
+        help="Genome-pair RBH jobs to process at once when completed alignment jobs are available. Default: half of --threads.",
     )
     run.add_argument("--min-weight", default=0.2, type=float, help="Minimum weight for cutoff filtering. Default: 0.2.")
     run.add_argument("--min-cc-size-for-representatives", default=5, type=int, help="CCs smaller than this do not select representatives. Default: 5.")
@@ -710,7 +710,7 @@ def pipeline_parameters_from_args(args: argparse.Namespace) -> PipelineParameter
         output_dir=args.output_dir,
         align_method=args.align_method,
         diamond_mode=args.diamond_mode,
-        cpus=args.cpus,
+        threads=args.threads,
         k=args.k,
         p=args.p,
         seed=args.seed,
@@ -789,7 +789,7 @@ def mcl_parameters(parameters: PipelineParameters) -> MclParameters:
         post_mcl_refinement=parameters.post_mcl_refinement,
         post_mcl_min_connectivity=parameters.post_mcl_min_connectivity,
         post_mcl_min_genome_jaccard=parameters.post_mcl_min_genome_jaccard,
-        cpus=parameters.cpus,
+        threads=parameters.threads,
         force=parameters.force,
     )
 
@@ -804,7 +804,7 @@ def orthogroup_parameters(parameters: PipelineParameters) -> OrthogroupParameter
         sequence_fasta=intermediate_root / "mappings" / "protein_sequences.faa",
         align_method=parameters.align_method,
         diamond_mode=parameters.diamond_mode,
-        cpus=parameters.cpus,
+        threads=parameters.threads,
         benchmark_export=parameters.benchmark_export,
         softcore_rescue=parameters.softcore_rescue,
         softcore_coverage_threshold=parameters.softcore_coverage_threshold,
@@ -821,7 +821,7 @@ def initial_parameters(parameters: PipelineParameters) -> InitialNetworkParamete
         output_dir=intermediates_dir(parameters),
         align_method=parameters.align_method,
         diamond_mode=parameters.diamond_mode,
-        cpus=parameters.cpus,
+        threads=parameters.threads,
         k=parameters.k,
         p=parameters.p,
         seed=parameters.seed,
@@ -845,7 +845,7 @@ def network_optimization_parameters(parameters: PipelineParameters) -> NetworkOp
         comparison_jobs_tsv=intermediate_root / "manifests" / "comparison_jobs.tsv",
         align_method=parameters.align_method,
         diamond_mode=parameters.diamond_mode,
-        cpus=parameters.cpus,
+        threads=parameters.threads,
         network_method=parameters.network_method,
         rbh_parallel_jobs=parameters.rbh_parallel_jobs,
         min_weight=parameters.min_weight,

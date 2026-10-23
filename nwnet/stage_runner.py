@@ -44,7 +44,7 @@ def network_optimization_parameters_from_json(data: dict[str, object]) -> Networ
         comparison_jobs_tsv=Path(str(data["comparison_jobs_tsv"])) if data.get("comparison_jobs_tsv") is not None else None,
         align_method=str(data.get("align_method", "diamond")),
         diamond_mode=str(data.get("diamond_mode", "more-sensitive")),
-        cpus=int(data.get("cpus", 1)),
+        threads=int(data.get("threads", 1)),
         network_method=str(data.get("network_method", "GBR_MAD")),
         rbh_parallel_jobs=int(raw_rbh_parallel_jobs) if raw_rbh_parallel_jobs is not None else None,
         min_weight=float(data.get("min_weight", 0.2)),
@@ -78,7 +78,7 @@ def mcl_parameters_from_json(data: dict[str, object]) -> MclParameters:
         genome_coverage_threshold=float(data.get("genome_coverage_threshold", 0.9)),
         single_copy_threshold=float(data.get("single_copy_threshold", 0.9)),
         copy_number_threshold=float(data.get("copy_number_threshold", 2.0)),
-        cpus=int(data.get("cpus", 1)),
+        threads=int(data.get("threads", 1)),
         force=bool(data.get("force", False)),
     )
 

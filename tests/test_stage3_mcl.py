@@ -230,7 +230,7 @@ class Stage3Tests(unittest.TestCase):
             self.assertIn("-te", command)
             self.assertEqual(command[command.index("-te") + 1], "6")
 
-    def test_global_pipeline_uses_cpus_as_mcl_threads(self) -> None:
+    def test_global_pipeline_uses_threads_as_mcl_threads(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             network = root / "optimized_network.tsv"
@@ -247,7 +247,7 @@ class Stage3Tests(unittest.TestCase):
                         input_network=network,
                         output_dir=output_dir,
                         mcl_mode="global",
-                        cpus=8,
+                        threads=8,
                     )
                 )
 
@@ -272,7 +272,7 @@ class Stage3Tests(unittest.TestCase):
                             input_network=network,
                             output_dir=output_dir,
                             mcl_mode="global",
-                            cpus=8,
+                            threads=8,
                         )
                     )
 

@@ -42,7 +42,7 @@ def run_pipeline(parameters: OrthogroupParameters) -> dict[str, object]:
             rescue_dir=rescue_dir,
             align_method=parameters.align_method,
             diamond_mode=parameters.diamond_mode,
-            cpus=parameters.cpus,
+            threads=parameters.threads,
             coverage_threshold=parameters.softcore_coverage_threshold,
             single_copy_threshold=parameters.softcore_single_copy_threshold,
             min_identity=parameters.softcore_min_identity,

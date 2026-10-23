@@ -37,7 +37,7 @@ class AlignmentHit:
 
 
 @dataclass(frozen=True, slots=True)
-class CpuLayout:
+class ThreadLayout:
     parallel_jobs: int
     threads_per_job: int
-    used_cpus: int
+    used_threads: int

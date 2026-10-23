@@ -210,7 +210,7 @@ class NormalizedBitscoreEndToEndTests(unittest.TestCase):
                     InitialNetworkParameters(
                         input_dir=input_dir,
                         output_dir=output_dir,
-                        cpus=4,
+                        threads=4,
                         k=1,
                         weighting="normalized_bitscore",
                     )

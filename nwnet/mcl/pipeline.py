@@ -10,7 +10,7 @@ from typing import TextIO
 from nwnet.core.io_utils import ensure_dir, write_json, write_tsv
 from nwnet.core.memory import release_memory
 from nwnet.core.progress import log, progress_bar, stage
-from nwnet.core.scheduler import choose_cpu_layout
+from nwnet.core.scheduler import choose_thread_layout
 from nwnet.core.signatures import node_signature, stable_digest
 from nwnet.parameters import MclParameters
 
@@ -53,7 +53,7 @@ def run_global_pipeline(parameters: MclParameters) -> dict[str, object]:
     output_dir = parameters.output_dir / "global"
     ensure_dir(parameters.output_dir / "metrics")
     ensure_dir(output_dir)
-    mcl_threads = max(1, parameters.cpus)
+    mcl_threads = max(1, parameters.threads)
     input_path = output_dir / "input_network.tsv"
     log(f"Streaming optimized network to MCL abc: {input_path}")
     input_stats = stream_optimized_network_to_abc(parameters.input_network, input_path)
@@ -148,7 +148,7 @@ def run_adaptive_pipeline(parameters: MclParameters) -> dict[str, object]:
             large_jobs.append((cc_id, component, cc_edge_path(edge_dir, cc_id), edge_count))
 
     if large_jobs:
-        max_workers = min(max(1, parameters.cpus), len(large_jobs))
+        max_workers = min(max(1, parameters.threads), len(large_jobs))
         log(f"Running Louvain decisions: pending={len(large_jobs)}, parallel_jobs={max_workers}")
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
             futures = [
@@ -186,13 +186,13 @@ def run_adaptive_pipeline(parameters: MclParameters) -> dict[str, object]:
             if parameters.force or not is_job_complete(job_dir(jobs_dir, decision.cc_id), job=job)
         ]
         log(f"Adaptive MCL pending jobs: {len(pending)}/{len(runnable)}")
-        layout = choose_cpu_layout(parameters.cpus, len(pending), max_threads_per_job=parameters.cpus)
+        layout = choose_thread_layout(parameters.threads, len(pending), max_threads_per_job=parameters.threads)
         if layout.parallel_jobs:
             log(
-                "Adaptive MCL CPU layout: "
+                "Adaptive MCL thread layout: "
                 f"parallel_jobs={layout.parallel_jobs}, "
                 f"threads_per_job={layout.threads_per_job}, "
-                f"used_cpus={layout.used_cpus}"
+                f"used_threads={layout.used_threads}"
             )
             with ThreadPoolExecutor(max_workers=layout.parallel_jobs) as executor:
                 futures = [
@@ -260,7 +260,7 @@ def run_adaptive_pipeline(parameters: MclParameters) -> dict[str, object]:
             "post_mcl_refinement": parameters.post_mcl_refinement,
             "post_mcl_min_connectivity": parameters.post_mcl_min_connectivity,
             "post_mcl_min_genome_jaccard": parameters.post_mcl_min_genome_jaccard,
-            "mcl_max_threads_per_job": parameters.cpus,
+            "mcl_max_threads_per_job": parameters.threads,
         },
     )
     write_adaptive_cc_metrics(metrics_dir / "adaptive_cc_metrics.tsv", decisions)
@@ -581,7 +581,7 @@ def write_metrics(
             "post_mcl_refinement": parameters.post_mcl_refinement,
             "post_mcl_min_connectivity": parameters.post_mcl_min_connectivity,
             "post_mcl_min_genome_jaccard": parameters.post_mcl_min_genome_jaccard,
-            "cpus": parameters.cpus,
+            "threads": parameters.threads,
             "skip_small_cc_count": sum(1 for decision in decisions if decision.mcl_action == "skip_small_cc"),
             "core_single_copy_override_cc_count": sum(1 for decision in decisions if decision.mcl_action == "core_single_copy_override"),
             "default_inflation_cc_count": sum(1 for decision in decisions if decision.mcl_action == "default_inflation"),

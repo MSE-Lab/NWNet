@@ -10,7 +10,7 @@ from nwnet.alignment.hits import parse_indexed_backend_hits, read_hits, write_hi
 from nwnet.core.io_utils import atomic_replace, ensure_dir, read_json, write_json, write_tsv
 from nwnet.core.memory import release_memory
 from nwnet.core.progress import log, progress_bar, stage
-from nwnet.core.scheduler import choose_cpu_layout
+from nwnet.core.scheduler import choose_thread_layout
 from nwnet.core.signatures import node_signature
 
 from .base_filters import (
@@ -282,7 +282,7 @@ def can_filter_rbh_from_alignment_jobs(parameters: NetworkOptimizationParameters
 def resolve_rbh_parallel_jobs(parameters: NetworkOptimizationParameters) -> int:
     if parameters.rbh_parallel_jobs is not None:
         return max(1, parameters.rbh_parallel_jobs)
-    return max(1, parameters.cpus // 2)
+    return max(1, parameters.threads // 2)
 
 
 def run_representative_alignment(
@@ -375,9 +375,9 @@ def run_cc_pair_jobs(
             parameters=alignment_parameters,
         )
     ]
-    layout = choose_cpu_layout(parameters.cpus, len(pending), max_threads_per_job=1)
+    layout = choose_thread_layout(parameters.threads, len(pending), max_threads_per_job=1)
     log(f"Cross-CC all-to-all pending jobs: {len(pending)}/{len(jobs)}")
-    log(f"Cross-CC CPU layout: parallel_jobs={layout.parallel_jobs}, threads_per_job={layout.threads_per_job}, used_cpus={layout.used_cpus}")
+    log(f"Cross-CC thread layout: parallel_jobs={layout.parallel_jobs}, threads_per_job={layout.threads_per_job}, used_threads={layout.used_threads}")
     if pending:
         backend = get_backend(parameters.align_method, parameters.diamond_mode)
         backend.check_available()

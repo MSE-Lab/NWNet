@@ -13,7 +13,7 @@ from nwnet.initial_network.jobs import is_job_complete
 from nwnet.parameters import PipelineParameters, pipeline_parameters_from_args
 from nwnet.pipeline import ExistingResultsError, run_pipeline as run_full_pipeline
 from nwnet.preflight import check_preflight
-from nwnet.core.scheduler import choose_cpu_layout
+from nwnet.core.scheduler import choose_thread_layout
 from nwnet.initial_network.small_world import build_newman_watts_strogatz, normalize_k
 
 
@@ -97,11 +97,11 @@ class Stage1Tests(unittest.TestCase):
         self.assertAlmostEqual(result.metrics["average_shortest_path_length"], 1.7242424242424241)
         self.assertAlmostEqual(result.metrics["average_clustering"], 0.5514397449433569)
 
-    def test_cpu_layout_prefers_four_threads_when_it_uses_same_total_cpu(self) -> None:
-        layout = choose_cpu_layout(total_cpus=100, unfinished_job_count=100)
+    def test_thread_layout_prefers_four_threads_when_it_uses_same_total_cpu(self) -> None:
+        layout = choose_thread_layout(total_threads=100, unfinished_job_count=100)
         self.assertEqual(layout.parallel_jobs, 25)
         self.assertEqual(layout.threads_per_job, 4)
-        self.assertEqual(layout.used_cpus, 100)
+        self.assertEqual(layout.used_threads, 100)
 
     def test_hit_filter_and_weighting(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -140,13 +140,13 @@ class Stage1Tests(unittest.TestCase):
 
             with patch("nwnet.initial_network.pipeline.get_backend", return_value=fake_backend):
                 summary = run_pipeline(
-                    InitialNetworkParameters(input_dir=input_dir, output_dir=output_dir, cpus=4, k=1)
+                    InitialNetworkParameters(input_dir=input_dir, output_dir=output_dir, threads=4, k=1, weighting="identity")
                 )
                 resumed = run_pipeline(
-                    InitialNetworkParameters(input_dir=input_dir, output_dir=output_dir, cpus=4, k=1)
+                    InitialNetworkParameters(input_dir=input_dir, output_dir=output_dir, threads=4, k=1, weighting="identity")
                 )
                 changed_parameters = run_pipeline(
-                    InitialNetworkParameters(input_dir=input_dir, output_dir=output_dir, cpus=4, k=1, min_coverage=0.3)
+                    InitialNetworkParameters(input_dir=input_dir, output_dir=output_dir, threads=4, k=1, weighting="identity", min_coverage=0.3)
                 )
 
             self.assertEqual(summary["initial_edge_count"], 2)
@@ -179,7 +179,7 @@ class Stage1Tests(unittest.TestCase):
                 ),
             ):
                 summary = run_pipeline(
-                    InitialNetworkParameters(input_dir=input_dir, output_dir=output_dir, cpus=4, k=1)
+                    InitialNetworkParameters(input_dir=input_dir, output_dir=output_dir, threads=4, k=1, weighting="identity")
                 )
 
             self.assertEqual(summary["initial_edge_count"], 2)
@@ -277,7 +277,7 @@ class Stage1Tests(unittest.TestCase):
                     PipelineParameters(
                         input_dir=input_dir,
                         output_dir=output_dir,
-                        cpus=4,
+                        threads=4,
                         k=1,
                         min_cc_size_for_representatives=5,
                     )
@@ -310,7 +310,7 @@ class Stage1Tests(unittest.TestCase):
                     PipelineParameters(
                         input_dir=input_dir,
                         output_dir=output_dir,
-                        cpus=4,
+                        threads=4,
                         k=1,
                         min_cc_size_for_representatives=5,
                     )
@@ -348,7 +348,7 @@ class Stage1Tests(unittest.TestCase):
                     PipelineParameters(
                         input_dir=input_dir,
                         output_dir=output_dir,
-                        cpus=4,
+                        threads=4,
                         k=1,
                         min_cc_size_for_representatives=5,
                         clean_intermediates=True,
@@ -430,8 +430,9 @@ class Stage1Tests(unittest.TestCase):
                     InitialNetworkParameters(
                         input_dir=input_dir,
                         output_dir=output_dir,
-                        cpus=2,
+                        threads=2,
                         k=2,
+                        weighting="identity",
                         unassigned_makeup=True,
                     )
                 )
@@ -461,7 +462,7 @@ class Stage1Tests(unittest.TestCase):
                     InitialNetworkParameters(
                         input_dir=input_dir,
                         output_dir=output_dir,
-                        cpus=2,
+                        threads=2,
                         k=2,
                         unassigned_makeup=False,
                     )

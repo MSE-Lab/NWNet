@@ -143,7 +143,7 @@ def rescue_softcore_clusters(
     rescue_dir: Path,
     align_method: str = "diamond",
     diamond_mode: str = "more-sensitive",
-    cpus: int = 1,
+    threads: int = 1,
     coverage_threshold: float = 0.95,
     single_copy_threshold: float = 0.90,
     min_identity: float = 20.0,
@@ -237,7 +237,7 @@ def rescue_softcore_clusters(
         query_fasta_path,
         rep_fasta_path,
         rescue_dir,
-        threads=cpus,
+        threads=threads,
         evalue=max_evalue,
     )
 

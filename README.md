@@ -27,7 +27,7 @@ pip install -e .
 nwnet run \
   --input-dir /path/to/protein_fastas \
   --output-dir /path/to/result \
-  --cpus 32
+  --threads 32
 ```
 
 The input is a directory of protein FASTA files, one per genome. The orthogroups are written to `result/Orthogroups/Orthogroups.txt`.
@@ -46,7 +46,7 @@ Key options for `nwnet run`:
 ```
 --network-method {RBH,cutoff,GBR,GBR_MAD}   base network filter (default: RBH)
 --weighting      {identity,bitscore,evalue,normalized_bitscore}
-                                            edge weighting (default: identity)
+                                            edge weighting (default: normalized_bitscore)
 --k              n                          neighbourhood size (default: n/4)
 --p              p                          rewiring probability (default: 0.2)
 --mcl-mode       {global,adaptive}          clustering mode (default: adaptive)
