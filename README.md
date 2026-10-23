@@ -13,13 +13,37 @@ NWNet infers orthogroups from protein FASTA files (one file per genome) through 
 
 ## Installation
 
-NWNet requires Python ≥ 3.10 and the external tools [DIAMOND](https://github.com/bbuchfink/diamond) and [MCL](https://micans.org/mcl/).
+NWNet requires Python ≥ 3.10.
 
 ```bash
 git clone https://github.com/MSE-Lab/NWNet.git
 cd NWNet
 pip install -e .
 ```
+
+`pip install -e .` installs the Python dependencies automatically.
+
+## Dependencies
+
+### Python libraries (installed automatically by pip)
+
+| Library | Minimum version | Purpose |
+| :--- | :--- | :--- |
+| `igraph` | 0.11 | Graph construction, connected components, and network representation |
+| `numpy` | 1.24 | Numerical computation |
+| `matplotlib` | 3.7 | Plotting |
+
+### External tools (install separately; must be on `PATH`)
+
+| Tool | Required for | Purpose |
+| :--- | :--- | :--- |
+| [DIAMOND](https://github.com/bbuchfink/diamond) | `nwnet run` | Protein alignment (default backend) |
+| [NCBI BLAST+](https://blast.ncbi.nlm.nih.gov/) (`blastp`) | `nwnet run` | Optional alternative backend (`--align-method blastp`) |
+| [MMseqs2](https://github.com/soedinglab/MMseqs2) | `nwnet run` | Optional alternative backend (`--align-method mmseqs2`) |
+| [MCL](https://micans.org/mcl/) | `nwnet run` | Graph clustering |
+| [MAFFT](https://mafft.cbrc.jp/alignment/software/) | `nwnet phylo` | Single-gene alignment |
+| [trimAl](https://github.com/inab/trimal) | `nwnet phylo` | Alignment trimming |
+| [FastTree](http://www.microbesonline.org/fasttree/) | `nwnet phylo` | Tree inference |
 
 ## Quick start
 
