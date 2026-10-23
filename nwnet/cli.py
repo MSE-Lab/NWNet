@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+from nwnet import __version__
 from nwnet.compare import (
     format_terminal_summary,
     load_cluster_set,
@@ -30,6 +31,7 @@ from nwnet.pipeline import ExistingResultsError, run_pipeline
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="nwnet", description="NWNet orthogroup inference pipeline")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     subparsers = parser.add_subparsers(dest="command", required=True)
     add_pipeline_arguments(subparsers)
     add_compare_arguments(subparsers)

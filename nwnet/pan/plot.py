@@ -4,14 +4,23 @@ import math
 import random
 from pathlib import Path
 
-import matplotlib
-
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-
 from nwnet.pan.curve import CoreGenomeFit, HeapsFit, RarefactionCurve
 from nwnet.pan.ordination import OrdinationResult
 from nwnet.pan.stats import PanStatsResult
+
+
+def _pyplot():
+    """Lazily import matplotlib.pyplot with the Agg backend.
+
+    matplotlib is imported lazily so that the NWNet CLI starts quickly and
+    does not require matplotlib at startup for subcommands that do not plot.
+    """
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    return plt
 
 
 def plot_rarefaction(
@@ -21,6 +30,7 @@ def plot_rarefaction(
     fmt: str = "png",
     core_fit: CoreGenomeFit | None = None,
 ) -> None:
+    plt = _pyplot()
     fig, ax = plt.subplots(figsize=(7, 5))
     xs = curve.genome_counts
     pan_mean = curve.pan_mean
@@ -75,6 +85,7 @@ def plot_pan_categories(stats: PanStatsResult, output_path: Path, fmt: str = "pn
     ]
     colors = ["#1f77b4", "#17becf", "#ff7f0e", "#7f7f7f"]
 
+    plt = _pyplot()
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11, 5))
     nonzero = [(c, n, col) for c, n, col in zip(categories, counts, colors) if n > 0]
     if nonzero:
@@ -97,6 +108,7 @@ def plot_og_size_distribution(stats: PanStatsResult, output_path: Path, fmt: str
     labels = list(stats.size_distribution.keys())
     values = list(stats.size_distribution.values())
 
+    plt = _pyplot()
     fig, ax = plt.subplots(figsize=(7, 5))
     ax.bar(labels, values, color="#9467bd")
     ax.set_xlabel("Orthogroup size (gene count)")
@@ -115,6 +127,7 @@ def plot_private_genes(stats: PanStatsResult, output_path: Path, fmt: str = "png
     values = [g.private_genes for g in genome_stats]
 
     height = max(4.0, 0.3 * len(genomes))
+    plt = _pyplot()
     fig, ax = plt.subplots(figsize=(8, height))
     ax.barh(genomes, values, color="#8c564b")
     ax.set_xlabel("Private genes (genome-specific orthogroups)")
@@ -134,6 +147,7 @@ def plot_ordination(result: OrdinationResult, output_path: Path, fmt: str = "png
     xs = [c[0] for c in coords]
     ys = [c[1] for c in coords]
 
+    plt = _pyplot()
     fig, ax = plt.subplots(figsize=(7, 6))
     ax.scatter(xs, ys, color="#1f77b4", s=60, alpha=0.8)
     for x, y, genome in zip(xs, ys, genomes):
@@ -203,6 +217,7 @@ def plot_presence_heatmap(
 
     height = max(4.0, 0.05 * len(cluster_ids))
     width = max(6.0, 0.25 * len(genomes))
+    plt = _pyplot()
     fig, ax = plt.subplots(figsize=(width, height))
     ax.imshow(matrix, aspect="auto", cmap="Greens", interpolation="nearest")
     ax.set_xlabel("Genomes")
