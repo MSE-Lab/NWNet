@@ -44,7 +44,7 @@ from .representatives import (
     write_representatives,
 )
 from .sequences import extract_sequences, write_indexed_fasta
-from nwnet.weighting.normalized_bitscore import load_normalization_params, normalize_bitscore
+from nwnet.weighting.normbitscore import load_normalization_params, normalize_bitscore
 
 
 def run_pipeline(parameters: NetworkOptimizationParameters) -> dict[str, object]:
@@ -131,7 +131,7 @@ def run_pipeline(parameters: NetworkOptimizationParameters) -> dict[str, object]
 
     ab_by_pair: dict[tuple[int, int], tuple[float, float]] = {}
     fallback_ab = (0.5, 0.0)
-    if parameters.weighting == "normalized_bitscore":
+    if parameters.weighting == "normbitscore":
         normalization_params_path = parameters.input_network.parent / "normalization_params.json"
         if normalization_params_path.exists():
             ab_by_pair, fallback_ab = load_normalization_params(normalization_params_path)
@@ -141,7 +141,7 @@ def run_pipeline(parameters: NetworkOptimizationParameters) -> dict[str, object]
             )
         else:
             log(
-                f"WARNING: weighting=normalized_bitscore but {normalization_params_path} is missing; "
+                f"WARNING: weighting=normbitscore but {normalization_params_path} is missing; "
                 f"cross-CC edges will use fixed fallback (a={fallback_ab[0]}, b={fallback_ab[1]})"
             )
 
@@ -342,12 +342,12 @@ def _resolve_weight(
     ab_by_pair: dict[tuple[int, int], tuple[float, float]] | None,
     fallback_ab: tuple[float, float],
 ) -> float:
-    """Resolve the final edge weight for a hit. For `normalized_bitscore`, `hit.weight` is a
+    """Resolve the final edge weight for a hit. For `normbitscore`, `hit.weight` is a
     temporary raw-bitscore placeholder (see `compute_weight`); it is rewritten here using the
     (a, b) fit for the hit's directed genome pair, falling back to a fixed (a, b) when the pair
     is not covered by the Stage 1 fit (e.g. sparse small-world graphs).
     """
-    if weighting != "normalized_bitscore":
+    if weighting != "normbitscore":
         return hit.weight
     a, b = (ab_by_pair or {}).get((hit.query_genome_index, hit.subject_genome_index), fallback_ab)
     return normalize_bitscore(hit.bitscore, hit.query_length, hit.subject_length, a, b)

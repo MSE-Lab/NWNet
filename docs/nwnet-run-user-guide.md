@@ -417,13 +417,13 @@ Edge weighting strategies:
 --weighting identity             weight = identity / 100
 --weighting bitscore             weight = bitscore
 --weighting evalue               weight = -log10(evalue)
---weighting normalized_bitscore  weight = OrthoFinder-style length- and genome-pair-bias-corrected bitscore
+--weighting normbitscore  weight = OrthoFinder-style length- and genome-pair-bias-corrected bitscore
 ```
 
 Default:
 
 ```text
-normalized_bitscore
+normbitscore
 ```
 
 ### 7.5 Resume
@@ -1103,7 +1103,7 @@ Only protein pairs from different genomes are output; paralog pairs within the s
 --min-identity   default 20.0
 --min-coverage   default 0.5
 --max-evalue     default 1e-5
---weighting      identity / bitscore / evalue / normalized_bitscore, default normalized_bitscore
+--weighting      identity / bitscore / evalue / normbitscore, default normbitscore
 ```
 
 ### 11.3 Small-world Network Parameters

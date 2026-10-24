@@ -174,7 +174,7 @@ def fit_and_rewrite_initial_network(
     percentile: float = DEFAULT_PERCENTILE,
     fallback: tuple[float, float] = DEFAULT_FALLBACK,
 ) -> dict[str, int]:
-    """Two-pass post-processing of the initial network TSV for `normalized_bitscore` weighting.
+    """Two-pass post-processing of the initial network TSV for `normbitscore` weighting.
 
     Pass 1: stream the network, group (Lf, bitscore) by directed genome pair, fit (a, b).
     Pass 2: stream the network again, rewrite the `weight` column with normalized values.

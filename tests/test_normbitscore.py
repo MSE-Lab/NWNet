@@ -11,7 +11,7 @@ from nwnet.alignment.hits import compute_weight
 from nwnet.initial_network import InitialNetworkParameters, run_pipeline as run_stage1
 from nwnet.network_optimization.pipeline import _resolve_weight, run_pipeline as run_stage2
 from nwnet.parameters import NetworkOptimizationParameters
-from nwnet.weighting.normalized_bitscore import (
+from nwnet.weighting.normbitscore import (
     fit_and_rewrite_initial_network,
     fit_pair,
     fit_per_pair,
@@ -24,7 +24,7 @@ from nwnet.weighting.normalized_bitscore import (
 
 class NormalizedBitscoreUnitTests(unittest.TestCase):
     def test_compute_weight_uses_raw_bitscore_as_temporary_placeholder(self) -> None:
-        self.assertEqual(compute_weight(50.0, 123.0, 1e-20, "normalized_bitscore"), 123.0)
+        self.assertEqual(compute_weight(50.0, 123.0, 1e-20, "normbitscore"), 123.0)
 
     def test_top_percentile_binning_returns_all_pairs_when_below_100(self) -> None:
         pairs = [(float(i), float(i)) for i in range(1, 50)]
@@ -164,12 +164,12 @@ class ResolveWeightTests(unittest.TestCase):
         hit = self._FakeHit(100.0, 50.0, 60.0, 0, 1, 100.0)
         ab_by_pair = {(0, 1): (0.6, 0.2)}
         expected = normalize_bitscore(100.0, 50.0, 60.0, 0.6, 0.2)
-        self.assertAlmostEqual(_resolve_weight(hit, "normalized_bitscore", ab_by_pair, (0.5, 0.0)), expected)
+        self.assertAlmostEqual(_resolve_weight(hit, "normbitscore", ab_by_pair, (0.5, 0.0)), expected)
 
     def test_resolve_weight_uses_fallback_when_pair_missing(self) -> None:
         hit = self._FakeHit(100.0, 50.0, 60.0, 2, 3, 100.0)
         expected = normalize_bitscore(100.0, 50.0, 60.0, 0.5, 0.0)
-        self.assertAlmostEqual(_resolve_weight(hit, "normalized_bitscore", {}, (0.5, 0.0)), expected)
+        self.assertAlmostEqual(_resolve_weight(hit, "normbitscore", {}, (0.5, 0.0)), expected)
 
 
 class FakeBackend:
@@ -212,11 +212,11 @@ class NormalizedBitscoreEndToEndTests(unittest.TestCase):
                         output_dir=output_dir,
                         threads=4,
                         k=1,
-                        weighting="normalized_bitscore",
+                        weighting="normbitscore",
                     )
                 )
 
-            self.assertIsNotNone(summary["normalized_bitscore_stats"])
+            self.assertIsNotNone(summary["normbitscore_stats"])
             params_path = output_dir / "initial_network" / "normalization_params.json"
             self.assertTrue(params_path.exists())
 
@@ -294,7 +294,7 @@ class NormalizedBitscoreEndToEndTests(unittest.TestCase):
                         network_method="cutoff",
                         min_cc_size_for_representatives=1,
                         min_weight=0.0,
-                        weighting="normalized_bitscore",
+                        weighting="normbitscore",
                     )
                 )
 

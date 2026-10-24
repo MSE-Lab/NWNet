@@ -26,7 +26,7 @@ from nwnet.initial_network.makeup import (
 from nwnet.initial_network.mapping import protein_lookup, write_mappings
 from nwnet.initial_network.small_world import build_newman_watts_strogatz, write_genome_network
 from nwnet.parameters import InitialNetworkParameters
-from nwnet.weighting.normalized_bitscore import fit_and_rewrite_initial_network
+from nwnet.weighting.normbitscore import fit_and_rewrite_initial_network
 
 
 def run_pipeline(parameters: InitialNetworkParameters) -> dict[str, object]:
@@ -124,7 +124,7 @@ def run_pipeline(parameters: InitialNetworkParameters) -> dict[str, object]:
     log(f"Wrote initial network: {parameters.output_dir / 'initial_network' / 'initial_protein_network.tsv'}")
 
     normalization_stats: dict[str, int] | None = None
-    if parameters.weighting == "normalized_bitscore":
+    if parameters.weighting == "normbitscore":
         log("Fitting OrthoFinder-style normalized bitscore (per directed genome-pair length bias correction)")
         genome_by_protein_index = {protein.protein_index: protein.genome_index for protein in proteins}
         length_by_protein_index = {protein.protein_index: len(protein.sequence) for protein in proteins}
@@ -154,7 +154,7 @@ def run_pipeline(parameters: InitialNetworkParameters) -> dict[str, object]:
         "initial_edge_count": initial_edge_count,
         "small_world_warnings": sw_result.warnings,
         "small_world_metrics": sw_result.metrics,
-        "normalized_bitscore_stats": normalization_stats,
+        "normbitscore_stats": normalization_stats,
     }
     del fasta_files, genomes, proteins, jobs, pending_jobs, sw_result
     release_memory()

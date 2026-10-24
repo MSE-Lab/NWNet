@@ -18,7 +18,7 @@ class InitialNetworkParameters:
     min_identity: float = 20.0
     min_coverage: float = 0.5
     max_evalue: float = 1e-5
-    weighting: str = "normalized_bitscore"
+    weighting: str = "normbitscore"
     force: bool = False
     unassigned_makeup: bool = True
 
@@ -46,7 +46,7 @@ class NetworkOptimizationParameters:
     min_identity: float = 20.0
     min_coverage: float = 0.5
     max_evalue: float = 1e-5
-    weighting: str = "normalized_bitscore"
+    weighting: str = "normbitscore"
     force: bool = False
 
 
@@ -169,7 +169,7 @@ class PipelineParameters:
     min_identity: float = 20.0
     min_coverage: float = 0.5
     max_evalue: float = 1e-5
-    weighting: str = "normalized_bitscore"
+    weighting: str = "normbitscore"
     force: bool = False
     unassigned_makeup: bool = True
     network_method: str = "RBH"
@@ -235,15 +235,15 @@ def add_pipeline_arguments(subparsers: argparse._SubParsersAction[argparse.Argum
     run.add_argument("--max-evalue", default=1e-5, type=float, help="Maximum e-value retained as a hit. Default: 1e-5.")
     run.add_argument(
         "--weighting",
-        default="normalized_bitscore",
-        choices=["identity", "bitscore", "evalue", "normalized_bitscore"],
+        default="normbitscore",
+        choices=["identity", "bitscore", "evalue", "normbitscore"],
         help=(
-            "Edge weighting strategy. 'normalized_bitscore' applies an OrthoFinder-style "
+            "Edge weighting strategy. 'normbitscore' applies an OrthoFinder-style "
             "length- and genome-pair-bias-corrected bitscore (fit per directed genome pair "
             "on the initial network, then reused for cross-CC edges in Stage 2); it is most "
             "useful for datasets with large length/evolutionary-distance differences across "
             "genomes (e.g. cross-domain QfO-style references), and may be ineffective or "
-            "even harmful on closely related genomes. Default: normalized_bitscore."
+            "even harmful on closely related genomes. Default: normbitscore."
         ),
     )
     run.add_argument("--force", action="store_true", help="Rerun completed resumable jobs and allow reuse of an output directory with existing final results.")

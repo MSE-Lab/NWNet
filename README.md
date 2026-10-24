@@ -69,8 +69,8 @@ Key options for `nwnet run`:
 
 ```
 --network-method {RBH,cutoff,GBR,GBR_MAD}   base network filter (default: RBH)
---weighting      {identity,bitscore,evalue,normalized_bitscore}
-                                            edge weighting (default: normalized_bitscore)
+--weighting      {identity,bitscore,evalue,normbitscore}
+                                            edge weighting (default: normbitscore)
 --k              n                          neighbourhood size (default: n/4)
 --p              p                          rewiring probability (default: 0.2)
 --mcl-mode       {global,adaptive}          clustering mode (default: adaptive)

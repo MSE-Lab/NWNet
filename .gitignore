@@ -19,3 +19,7 @@ manuscript/
 
 docs/reports/
 docs/superpowers/
+
+# NWNet test outputs (transient, large)
+cmd_test/out_align/
+cmd_test/out_matrix/

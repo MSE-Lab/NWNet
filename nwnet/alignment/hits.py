@@ -27,11 +27,11 @@ def compute_weight(identity: float, bitscore: float, evalue: float, weighting: s
         if evalue <= 0:
             return 300.0
         return -math.log10(evalue)
-    if weighting == "normalized_bitscore":
+    if weighting == "normbitscore":
         # Normalization needs per-genome-pair global context (fit a/b across many hits),
         # which this single-hit, context-free function cannot provide. Hits are written
         # with the raw bitscore as a temporary weight; a later post-processing pass
-        # (see nwnet/weighting/normalized_bitscore.py) rewrites the weight column in place.
+        # (see nwnet/weighting/normbitscore.py) rewrites the weight column in place.
         return bitscore
     raise ValueError(f"Unsupported weighting strategy: {weighting}")
 
