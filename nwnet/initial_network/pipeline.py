@@ -125,7 +125,7 @@ def run_pipeline(parameters: InitialNetworkParameters) -> dict[str, object]:
 
     normalization_stats: dict[str, int] | None = None
     if parameters.weighting == "normbitscore":
-        log("Fitting OrthoFinder-style normalized bitscore (per directed genome-pair length bias correction)")
+        log("Fitting normalized bitscore (per directed genome-pair length-bias correction)")
         genome_by_protein_index = {protein.protein_index: protein.genome_index for protein in proteins}
         length_by_protein_index = {protein.protein_index: len(protein.sequence) for protein in proteins}
         normalization_stats = fit_and_rewrite_initial_network(

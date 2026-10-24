@@ -1,4 +1,4 @@
-"""OrthoFinder-style length/species-pair normalized bitscore weighting.
+"""Length/species-pair-bias-corrected normalized bitscore weighting.
 
 For each directed genome pair (source_genome, target_genome), hits are grouped and a
 log-log power law `log10(S) = a * log10(Lq * Lh) + b` is fit between bitscore `S` and the

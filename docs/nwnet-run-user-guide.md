@@ -417,7 +417,7 @@ Edge weighting strategies:
 --weighting identity             weight = identity / 100
 --weighting bitscore             weight = bitscore
 --weighting evalue               weight = -log10(evalue)
---weighting normbitscore  weight = OrthoFinder-style length- and genome-pair-bias-corrected bitscore
+--weighting normbitscore  weight = length- and genome-pair-bias-corrected bitscore
 ```
 
 Default:
