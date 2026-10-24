@@ -15,6 +15,7 @@ from nwnet.phylo.loader import (
     detect_alphabet,
     extract_gene_records,
     load_gene_sequences,
+    resolve_gene_sequence,
     select_single_copy_genes,
 )
 
@@ -25,6 +26,17 @@ def _make_data(clusters: dict[str, list[str]]) -> PanGenomeData:
     for genes in clusters.values():
         for gene in genes:
             gene_to_genome[gene] = gene.split("_", 1)[0]
+    genomes = sorted(set(gene_to_genome.values()))
+    return PanGenomeData(cluster_set=cluster_set, gene_to_genome=gene_to_genome, genomes=genomes)
+
+
+def _make_qualified_data(clusters: dict[str, list[str]]) -> PanGenomeData:
+    """Build PanGenomeData for NWNet-style '<genome_id>|<local_id>' protein IDs."""
+    cluster_set = ClusterSet(name="Test", clusters=clusters)
+    gene_to_genome: dict[str, str] = {}
+    for genes in clusters.values():
+        for gene in genes:
+            gene_to_genome[gene] = gene.split("|", 1)[0]
     genomes = sorted(set(gene_to_genome.values()))
     return PanGenomeData(cluster_set=cluster_set, gene_to_genome=gene_to_genome, genomes=genomes)
 
@@ -116,6 +128,27 @@ class TestPhyloLoader(unittest.TestCase):
         self.assertIn("OG0", records)
         self.assertEqual(records["OG0"], {"G1_0": "MKV", "G2_0": "MKL"})
         self.assertEqual(skipped, ["OG1"])
+
+    def test_resolve_gene_sequence_falls_back_to_local_id(self) -> None:
+        sequences = {"G1_0": "MKV"}
+        self.assertEqual(resolve_gene_sequence(sequences, "G1_0"), "MKV")
+        self.assertEqual(resolve_gene_sequence(sequences, "G1|G1_0"), "MKV")
+        self.assertIsNone(resolve_gene_sequence(sequences, "G1|missing"))
+        self.assertIsNone(resolve_gene_sequence(sequences, "missing"))
+
+    def test_resolve_gene_sequence_prefers_exact_match(self) -> None:
+        sequences = {"G1|G1_0": "MKV", "G1_0": "MKL"}
+        self.assertEqual(resolve_gene_sequence(sequences, "G1|G1_0"), "MKV")
+
+    def test_extract_gene_records_matches_nwnet_qualified_ids(self) -> None:
+        # `nwnet run` writes '<genome_id>|<local_id>' into Orthogroups.txt while the
+        # source FASTA files only carry the local ID.
+        clusters = {"OG0": ["G1|G1_0", "G2|G2_0"]}
+        data = _make_qualified_data(clusters)
+        sequences = {"G1_0": "MKV", "G2_0": "MKL"}
+        records, skipped = extract_gene_records(data, ["OG0"], sequences)
+        self.assertEqual(skipped, [])
+        self.assertEqual(records["OG0"], {"G1|G1_0": "MKV", "G2|G2_0": "MKL"})
 
     def test_detect_alphabet_protein_vs_nucleotide(self) -> None:
         protein_seqs = {"g1": "MKLVFWY", "g2": "ACDEFGH"}

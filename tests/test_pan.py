@@ -258,6 +258,18 @@ class TestPanLoader(unittest.TestCase):
         self.assertIn("GENOME2", data.genomes)
         self.assertEqual(data.gene_to_genome["GENOME1|gene1"], "GENOME1")
 
+    def test_infer_genome_from_nwnet_qualified_ids(self) -> None:
+        # `nwnet run` writes '<genome_id>|<local_id>', so the '|' prefix is the
+        # genome name even though the local IDs also contain '_'.
+        txt_file = self.root / "Orthogroups.txt"
+        txt_file.write_text(
+            "OG0000000: A|A_1 B|B_1 C|C_1\n"
+            "OG0000001: A|A_2 B|B_2\n"
+        )
+        data = load_pan_input(txt_file, name="Test")
+        self.assertEqual(data.genomes, ["A", "B", "C"])
+        self.assertEqual(data.gene_to_genome["A|A_1"], "A")
+
     def test_infer_genome_from_orthofinder_tsv_columns(self) -> None:
         tsv_file = self.root / "Orthogroups.tsv"
         tsv_file.write_text(

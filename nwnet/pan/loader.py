@@ -63,14 +63,24 @@ def _pick_best_delimiter(genes: list[str], preferred: str) -> str:
     Tries the user-supplied delimiter first; if it does not yield a usable
     grouping (more than one but fewer than len(genes) distinct prefixes),
     falls back to other common separators (e.g. '|').
+
+    A candidate whose prefixes still contain '|' is deprioritised: NWNet writes
+    protein IDs as '<genome_id>|<local_id>', so splitting 'A|A_1' on '_' would
+    yield the misleading genome name 'A|A' instead of 'A'.
     """
     sample = genes if len(genes) <= 5000 else genes[:5000]
     candidates = [preferred] + [d for d in ("|", "_") if d != preferred]
+    fallback: str | None = None
     for delim in candidates:
         prefixes = {g.split(delim, 1)[0] if delim in g else g for g in sample}
-        if 1 < len(prefixes) < len(sample):
-            return delim
-    return preferred
+        if not 1 < len(prefixes) < len(sample):
+            continue
+        if delim != "|" and any("|" in prefix for prefix in prefixes):
+            if fallback is None:
+                fallback = delim
+            continue
+        return delim
+    return fallback if fallback is not None else preferred
 
 
 def infer_genome_from_gene_ids(genes: list[str], delimiter: str = "_") -> dict[str, str]:

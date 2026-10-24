@@ -38,6 +38,23 @@ def load_gene_sequences(fasta_dir: Path | str) -> dict[str, str]:
     return sequences
 
 
+def resolve_gene_sequence(sequences: dict[str, str], gene_id: str) -> str | None:
+    """Look up a gene sequence, tolerating NWNet's '<genome_id>|<local_id>' prefix.
+
+    `nwnet run` qualifies protein IDs as '<genome_id>|<local_id>' whenever the
+    original FASTA header does not already contain '|', so its orthogroup files
+    reference genes by the qualified ID while the source FASTA files only carry
+    the local ID. Fall back to the part after the first '|' so that `nwnet phylo`
+    can consume `nwnet run` output together with the original FASTA directory.
+    """
+    sequence = sequences.get(gene_id)
+    if sequence is not None:
+        return sequence
+    if "|" in gene_id:
+        return sequences.get(gene_id.split("|", 1)[1])
+    return None
+
+
 def detect_alphabet(sequences: dict[str, str], sample_genes: int = 20) -> GeneAlphabetInfo:
     """Heuristically decide whether sequences are nucleotide or protein."""
     nucleotide_letters = set("ACGTUN")
@@ -92,7 +109,7 @@ def extract_gene_records(
         ok = True
         for gene in genes:
             genome = data.gene_to_genome.get(gene)
-            seq = sequences.get(gene)
+            seq = resolve_gene_sequence(sequences, gene)
             if genome is None or seq is None:
                 ok = False
                 break
