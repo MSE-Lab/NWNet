@@ -417,6 +417,19 @@ is part of the job signature, so changing it invalidates completed alignment job
 and they are recomputed on the next run. The parameter has no effect when
 `--align-method blastp` is used.
 
+The number of subject hits reported per query is capped for both backends:
+
+```text
+--max-target-seqs 500   default, passed as DIAMOND --max-target-seqs / blastp -max_target_seqs
+```
+
+This cap applies to every alignment the pipeline performs (Stage 1, the orphan-protein
+makeup search, Stage 2 cross-CC bridging, and the Stage 4 SoftCore rescue). The default
+of 500 is ample for datasets of a few hundred genomes; with thousands of closely related
+genomes a single protein may have more than 500 genuine homologs, in which case true
+orthologs can be truncated away and the value should be raised. It is part of the job
+signature, so changing it invalidates completed alignment jobs.
+
 Parallelization strategy:
 
 ```text
@@ -1259,6 +1272,7 @@ Notes:
 --align-method        diamond / blastp, default diamond
 --diamond-mode        fast / mid-sensitive / sensitive / more-sensitive, default more-sensitive
                       (only used with --align-method diamond)
+--max-target-seqs     maximum subject hits reported per query, default 500
 --threads             total thread count
 --rbh-parallel-jobs   genome pairs filtered concurrently in Stage 1, default half of --threads
 --min-identity        default 20.0

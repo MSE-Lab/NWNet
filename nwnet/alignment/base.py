@@ -5,6 +5,12 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 
 
+# Upper bound on the number of subject hits reported per query. 500 is large enough
+# for the genome counts NWNet targets, but datasets with thousands of genomes may need
+# a higher value so that true orthologs are not truncated away.
+DEFAULT_MAX_TARGET_SEQS = 500
+
+
 class BackendUnavailableError(RuntimeError):
     pass
 

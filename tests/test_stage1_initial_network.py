@@ -6,13 +6,17 @@ from pathlib import Path
 from unittest.mock import patch
 
 from nwnet.cli import build_parser
+from nwnet.alignment import DEFAULT_MAX_TARGET_SEQS, get_backend
 from nwnet.alignment.hits import compute_coverage, compute_weight, parse_backend_hits
 from nwnet.initial_network.fasta import build_records, discover_fasta_files
 from nwnet.initial_network import InitialNetworkParameters, run_pipeline
 from nwnet.initial_network.jobs import is_job_complete
+from nwnet.initial_network.pipeline import make_alignment_parameters
 from nwnet.parameters import (
     PipelineParameters,
+    initial_parameters,
     network_optimization_parameters,
+    orthogroup_parameters,
     pipeline_parameters_from_args,
 )
 from nwnet.pipeline import ExistingResultsError, run_pipeline as run_full_pipeline
@@ -251,6 +255,48 @@ class Stage1Tests(unittest.TestCase):
         )
         parameters = pipeline_parameters_from_args(args)
         self.assertIsNone(parameters.rbh_parallel_jobs)
+
+    def test_cli_run_defaults_max_target_seqs(self) -> None:
+        parser = build_parser()
+        args = parser.parse_args(["run", "--input-dir", "input", "--output-dir", "output"])
+        parameters = pipeline_parameters_from_args(args)
+        self.assertEqual(parameters.max_target_seqs, DEFAULT_MAX_TARGET_SEQS)
+        self.assertEqual(initial_parameters(parameters).max_target_seqs, DEFAULT_MAX_TARGET_SEQS)
+
+    def test_cli_run_passes_max_target_seqs_to_all_stages(self) -> None:
+        parser = build_parser()
+        args = parser.parse_args(
+            ["run", "--input-dir", "input", "--output-dir", "output", "--max-target-seqs", "1200"]
+        )
+        parameters = pipeline_parameters_from_args(args)
+        self.assertEqual(parameters.max_target_seqs, 1200)
+        self.assertEqual(initial_parameters(parameters).max_target_seqs, 1200)
+        self.assertEqual(network_optimization_parameters(parameters).max_target_seqs, 1200)
+        self.assertEqual(orthogroup_parameters(parameters).max_target_seqs, 1200)
+
+    def test_backends_use_configured_max_target_seqs(self) -> None:
+        backend = get_backend("diamond", "fast", 1200)
+        with patch("nwnet.alignment.diamond.run_command") as mocked_run:
+            backend.search_database(Path("q.faa"), Path("db"), Path("hits.tsv"), 1, 1e-5)
+        command = mocked_run.call_args.args[0]
+        self.assertEqual(command[command.index("--max-target-seqs") + 1], "1200")
+
+        blastp = get_backend("blastp", max_target_seqs=7)
+        self.assertEqual(blastp.max_target_seqs, 7)
+        with self.assertRaises(ValueError):
+            get_backend("diamond", max_target_seqs=0)
+
+    def test_max_target_seqs_is_part_of_job_signature(self) -> None:
+        parser = build_parser()
+        base = ["run", "--input-dir", "input", "--output-dir", "output"]
+        default_parameters = initial_parameters(pipeline_parameters_from_args(parser.parse_args(base)))
+        raised_parameters = initial_parameters(
+            pipeline_parameters_from_args(parser.parse_args(base + ["--max-target-seqs", "1200"]))
+        )
+        self.assertNotEqual(
+            make_alignment_parameters(default_parameters),
+            make_alignment_parameters(raised_parameters),
+        )
 
     def test_cli_run_accepts_min_representatives(self) -> None:
         parser = build_parser()

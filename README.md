@@ -8,7 +8,7 @@ NWNet infers orthogroups from protein FASTA files (one file per genome) through 
 
 - **Small-world sparsification** — at the default neighbourhood size (k = n/4), NWNet removes roughly 70% of the genome-pair comparisons while keeping the genome graph connected and every genome sampled at least k times.
 - **Four network filters** — reciprocal best hit (RBH), a fixed cutoff, and graph-based refinement with a median/MAD fallback (GBR, GBR_MAD).
-- **Adaptive Markov clustering** — global MCL or adaptive MCL with an inflation interpolated from subgraph density.
+- **Adaptive Markov clustering** — global MCL or adaptive MCL with a per-component inflation interpolated from the copy-number ratio (proteins per covered genome).
 - **Main-tier accuracy** — on the Quest for Orthologs 2022 benchmark, NWNet reaches precision comparable to scalability-oriented methods such as FastOMA.
 
 ## Installation
@@ -71,7 +71,7 @@ Key options for `nwnet run`:
 --weighting      {identity,bitscore,evalue,normbitscore}
                                             edge weighting (default: normbitscore)
 --k              n                          neighbourhood size (default: n/4)
---p              p                          rewiring probability (default: 0.2)
+--p              p                          random long-range edge probability (default: 0.2)
 --mcl-mode       {global,adaptive}          clustering mode (default: adaptive)
 --inflation      i                          MCL inflation (default: 1.2)
 ```

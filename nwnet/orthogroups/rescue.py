@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
 
-from nwnet.alignment import SearchBackend, get_backend
+from nwnet.alignment import DEFAULT_MAX_TARGET_SEQS, SearchBackend, get_backend
 from nwnet.core.io_utils import ensure_dir, write_tsv
 from nwnet.core.progress import log
 from nwnet.orthogroups.loader import GenomeInfo, ProteinInfo
@@ -143,6 +143,7 @@ def rescue_softcore_clusters(
     rescue_dir: Path,
     align_method: str = "diamond",
     diamond_mode: str = "more-sensitive",
+    max_target_seqs: int = DEFAULT_MAX_TARGET_SEQS,
     threads: int = 1,
     coverage_threshold: float = 0.95,
     single_copy_threshold: float = 0.90,
@@ -223,7 +224,7 @@ def rescue_softcore_clusters(
     write_fasta(rep_fasta_path, rep_entries)
 
     try:
-        backend: SearchBackend = get_backend(align_method, diamond_mode)
+        backend: SearchBackend = get_backend(align_method, diamond_mode, max_target_seqs)
     except Exception as exc:
         log(f"Search backend '{align_method}' unavailable: {exc}")
         return clusters, []

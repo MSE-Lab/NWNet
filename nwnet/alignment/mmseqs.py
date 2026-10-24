@@ -3,12 +3,22 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
-from nwnet.alignment.base import BackendUnavailableError, SearchBackend, run_command
+from nwnet.alignment.base import (
+    DEFAULT_MAX_TARGET_SEQS,
+    BackendUnavailableError,
+    SearchBackend,
+    run_command,
+)
 from nwnet.core.io_utils import ensure_dir
 
 
 class MmseqsBackend(SearchBackend):
     name = "mmseqs2"
+
+    def __init__(self, max_target_seqs: int = DEFAULT_MAX_TARGET_SEQS) -> None:
+        if max_target_seqs < 1:
+            raise ValueError(f"max_target_seqs must be at least 1; got {max_target_seqs}")
+        self.max_target_seqs = max_target_seqs
 
     def check_available(self) -> None:
         if shutil.which("mmseqs") is None:
@@ -35,6 +45,8 @@ class MmseqsBackend(SearchBackend):
                 str(threads),
                 "-e",
                 str(evalue),
+                "--max-seqs",
+                str(self.max_target_seqs),
             ]
         )
         run_command(

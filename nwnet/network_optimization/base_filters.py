@@ -21,6 +21,10 @@ from .graph_io import (
 
 BestHitTargets = int | tuple[int, ...]
 GenomeIndexLookup = list[int] | dict[int, int]
+# Above this genome count, in-memory global RBH filtering is refused and the job-based
+# variant (which streams the per-genome-pair alignment files) is required instead. This is
+# a memory guard rather than a tuning knob: the switch is automatic whenever the caller
+# supplies alignments_dir and comparison_jobs_tsv.
 JOB_BASED_RBH_GENOME_THRESHOLD = 500
 
 

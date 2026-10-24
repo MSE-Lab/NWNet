@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+from nwnet.alignment import DEFAULT_MAX_TARGET_SEQS
 from nwnet.core.io_utils import read_json, write_json
 from nwnet.core.progress import configure_log_file, log
 from nwnet.mcl.pipeline import run_pipeline as run_mcl_pipeline
@@ -44,6 +45,7 @@ def network_optimization_parameters_from_json(data: dict[str, object]) -> Networ
         comparison_jobs_tsv=Path(str(data["comparison_jobs_tsv"])) if data.get("comparison_jobs_tsv") is not None else None,
         align_method=str(data.get("align_method", "diamond")),
         diamond_mode=str(data.get("diamond_mode", "more-sensitive")),
+        max_target_seqs=int(data.get("max_target_seqs", DEFAULT_MAX_TARGET_SEQS)),
         threads=int(data.get("threads", 1)),
         network_method=str(data.get("network_method", "GBR_MAD")),
         rbh_parallel_jobs=int(raw_rbh_parallel_jobs) if raw_rbh_parallel_jobs is not None else None,

@@ -3,7 +3,12 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
-from nwnet.alignment.base import BackendUnavailableError, SearchBackend, run_command
+from nwnet.alignment.base import (
+    DEFAULT_MAX_TARGET_SEQS,
+    BackendUnavailableError,
+    SearchBackend,
+    run_command,
+)
 from nwnet.core.io_utils import ensure_dir
 
 
@@ -18,10 +23,17 @@ SENSITIVITY_FLAGS: dict[str, str | None] = {
 class DiamondBackend(SearchBackend):
     name = "diamond"
 
-    def __init__(self, diamond_mode: str = "more-sensitive") -> None:
+    def __init__(
+        self,
+        diamond_mode: str = "more-sensitive",
+        max_target_seqs: int = DEFAULT_MAX_TARGET_SEQS,
+    ) -> None:
         if diamond_mode not in SENSITIVITY_FLAGS:
             raise ValueError(f"Unsupported diamond_mode: {diamond_mode}")
+        if max_target_seqs < 1:
+            raise ValueError(f"max_target_seqs must be at least 1; got {max_target_seqs}")
         self.diamond_mode = diamond_mode
+        self.max_target_seqs = max_target_seqs
 
     def check_available(self) -> None:
         if shutil.which("diamond") is None:
@@ -65,7 +77,7 @@ class DiamondBackend(SearchBackend):
 
     def search_database(self, query_fasta: Path, db_prefix: Path, raw_hits: Path, threads: int, evalue: float) -> Path:
         ensure_dir(raw_hits.parent)
-        command = ["diamond", "blastp", "--max-target-seqs", "500"]
+        command = ["diamond", "blastp", "--max-target-seqs", str(self.max_target_seqs)]
         flag = SENSITIVITY_FLAGS[self.diamond_mode]
         if flag is not None:
             command.append(flag)

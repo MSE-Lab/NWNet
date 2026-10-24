@@ -8,6 +8,12 @@ from nwnet.core.io_utils import write_tsv
 from nwnet.core.models import AlignmentHit, ProteinRecord
 
 
+# Weight substituted for e-value 0. DIAMOND/BLAST report 0 once the e-value underflows,
+# so -log10(e) is undefined; 300 corresponds to the 1e-300 floor of double precision and
+# keeps such hits at the top of the weight scale.
+EVALUE_ZERO_WEIGHT = 300.0
+
+
 class HitFormatError(ValueError):
     pass
 
@@ -25,7 +31,7 @@ def compute_weight(identity: float, bitscore: float, evalue: float, weighting: s
         return bitscore
     if weighting == "evalue":
         if evalue <= 0:
-            return 300.0
+            return EVALUE_ZERO_WEIGHT
         return -math.log10(evalue)
     if weighting == "normbitscore":
         # Normalization needs per-genome-pair global context (fit a/b across many hits),

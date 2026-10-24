@@ -4,6 +4,8 @@ import argparse
 from dataclasses import dataclass
 from pathlib import Path
 
+from nwnet.alignment.base import DEFAULT_MAX_TARGET_SEQS
+
 
 @dataclass(frozen=True, slots=True)
 class InitialNetworkParameters:
@@ -11,6 +13,7 @@ class InitialNetworkParameters:
     output_dir: Path
     align_method: str = "diamond"
     diamond_mode: str = "more-sensitive"
+    max_target_seqs: int = DEFAULT_MAX_TARGET_SEQS
     threads: int = 1
     k: int | None = None
     p: float = 0.2
@@ -33,6 +36,7 @@ class NetworkOptimizationParameters:
     comparison_jobs_tsv: Path | None = None
     align_method: str = "diamond"
     diamond_mode: str = "more-sensitive"
+    max_target_seqs: int = DEFAULT_MAX_TARGET_SEQS
     threads: int = 1
     network_method: str = "RBH"
     rbh_parallel_jobs: int | None = None
@@ -82,6 +86,7 @@ class OrthogroupParameters:
     sequence_fasta: Path | None = None
     align_method: str = "diamond"
     diamond_mode: str = "more-sensitive"
+    max_target_seqs: int = DEFAULT_MAX_TARGET_SEQS
     threads: int = 1
     benchmark_export: str = "none"
     softcore_rescue: bool = True
@@ -163,6 +168,7 @@ class PipelineParameters:
     output_dir: Path
     align_method: str = "diamond"
     diamond_mode: str = "more-sensitive"
+    max_target_seqs: int = DEFAULT_MAX_TARGET_SEQS
     threads: int = 1
     k: int | None = None
     p: float = 0.2
@@ -224,6 +230,16 @@ def add_pipeline_arguments(subparsers: argparse._SubParsersAction[argparse.Argum
             "'fast' uses DIAMOND's default (no sensitivity flag); the other modes pass the "
             "matching --mid-sensitive/--sensitive/--more-sensitive flag to DIAMOND. "
             "Default: more-sensitive."
+        ),
+    )
+    run.add_argument(
+        "--max-target-seqs",
+        default=DEFAULT_MAX_TARGET_SEQS,
+        type=int,
+        help=(
+            "Maximum number of subject hits reported per query by the alignment backend "
+            "(DIAMOND --max-target-seqs / blastp -max_target_seqs). Raise it for datasets with "
+            f"many genomes so that true orthologs are not truncated away. Default: {DEFAULT_MAX_TARGET_SEQS}."
         ),
     )
     run.add_argument("--threads", default=1, type=int, help="Total thread budget shared by pipeline stages. Default: 1.")
@@ -757,6 +773,7 @@ def _require_fraction(value: float, option: str) -> None:
 def _validate_run_parameters(args: argparse.Namespace) -> None:
     """Validate numeric ranges for the run command's parameters."""
     _require_positive_int(args.threads, "--threads")
+    _require_positive_int(args.max_target_seqs, "--max-target-seqs")
     if args.k is not None:
         _require_positive_int(args.k, "--k")
     if args.rbh_parallel_jobs is not None:
@@ -823,6 +840,7 @@ def pipeline_parameters_from_args(args: argparse.Namespace) -> PipelineParameter
         output_dir=args.output_dir,
         align_method=args.align_method,
         diamond_mode=args.diamond_mode,
+        max_target_seqs=args.max_target_seqs,
         threads=args.threads,
         k=args.k,
         p=args.p,
@@ -918,6 +936,7 @@ def orthogroup_parameters(parameters: PipelineParameters) -> OrthogroupParameter
         sequence_fasta=intermediate_root / "mappings" / "protein_sequences.faa",
         align_method=parameters.align_method,
         diamond_mode=parameters.diamond_mode,
+        max_target_seqs=parameters.max_target_seqs,
         threads=parameters.threads,
         benchmark_export=parameters.benchmark_export,
         softcore_rescue=parameters.softcore_rescue,
@@ -935,6 +954,7 @@ def initial_parameters(parameters: PipelineParameters) -> InitialNetworkParamete
         output_dir=intermediates_dir(parameters),
         align_method=parameters.align_method,
         diamond_mode=parameters.diamond_mode,
+        max_target_seqs=parameters.max_target_seqs,
         threads=parameters.threads,
         k=parameters.k,
         p=parameters.p,
@@ -959,6 +979,7 @@ def network_optimization_parameters(parameters: PipelineParameters) -> NetworkOp
         comparison_jobs_tsv=intermediate_root / "manifests" / "comparison_jobs.tsv",
         align_method=parameters.align_method,
         diamond_mode=parameters.diamond_mode,
+        max_target_seqs=parameters.max_target_seqs,
         threads=parameters.threads,
         network_method=parameters.network_method,
         rbh_parallel_jobs=parameters.rbh_parallel_jobs,
