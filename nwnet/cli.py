@@ -4,6 +4,7 @@ import argparse
 from pathlib import Path
 
 from nwnet import __version__
+from nwnet.alignment import BackendUnavailableError
 from nwnet.compare import (
     format_terminal_summary,
     load_cluster_set,
@@ -48,6 +49,9 @@ def main(argv: list[str] | None = None) -> int:
         try:
             summary = run_pipeline(pipeline_parameters_from_args(args))
         except ExistingResultsError:
+            return 1
+        except (BackendUnavailableError, FileNotFoundError, ValueError) as exc:
+            print(f"ERROR: {exc}")
             return 1
         initial_summary = summary["initial_network"]
         optimization_summary = summary["network_optimization"]
