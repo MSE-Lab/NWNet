@@ -1,0 +1,5 @@
+include CHANGELOG.md
+include docs/nwnet-run-user-guide.md
+include docs/nwnet-compare-user-guide.md
+include docs/nwnet-pan-user-guide.md
+include docs/nwnet-phylo-user-guide.md

@@ -16,12 +16,20 @@ NWNet infers orthogroups from protein FASTA files (one file per genome) through 
 NWNet requires Python ≥ 3.10.
 
 ```bash
-git clone https://github.com/MSE-Lab/NWNet.git
-cd NWNet
-pip install -e .
+pip install nwnet
 ```
 
-`pip install -e .` installs the Python dependencies automatically.
+The Python dependencies are installed automatically; the external alignment, clustering and
+phylogenetics tools listed below must be installed separately and be on `PATH`.
+
+To install from source instead (for development):
+
+```bash
+git clone https://github.com/MSE-Lab/NWNet.git
+cd NWNet
+pip install -e ".[dev]"
+pytest
+```
 
 ## Dependencies
 
@@ -80,15 +88,26 @@ Run `nwnet run --help` for the complete list of options.
 
 ## Documentation
 
-- [`nwnet run` user guide](docs/nwnet-run-user-guide.md) — the orthology inference pipeline
-- [`nwnet compare` user guide](docs/nwnet-compare-user-guide.md) — compare two orthogroup sets
-- [`nwnet pan` user guide](docs/nwnet-pan-user-guide.md) — pangenome analysis
-- [`nwnet phylo` user guide](docs/nwnet-phylo-user-guide.md) — species-tree reconstruction
+- [`nwnet run` user guide](https://github.com/MSE-Lab/NWNet/blob/master/docs/nwnet-run-user-guide.md) — the orthology inference pipeline
+- [`nwnet compare` user guide](https://github.com/MSE-Lab/NWNet/blob/master/docs/nwnet-compare-user-guide.md) — compare two orthogroup sets
+- [`nwnet pan` user guide](https://github.com/MSE-Lab/NWNet/blob/master/docs/nwnet-pan-user-guide.md) — pangenome analysis
+- [`nwnet phylo` user guide](https://github.com/MSE-Lab/NWNet/blob/master/docs/nwnet-phylo-user-guide.md) — species-tree reconstruction
+
+The guides are also shipped inside the source distribution under `docs/`.
+The release history is in [CHANGELOG.md](https://github.com/MSE-Lab/NWNet/blob/master/CHANGELOG.md).
 
 ## Citation
 
-*[To be added upon publication.]*
+The NWNet manuscript is in preparation. Until it appears, please cite the software itself:
+
+> Lu Y-F, Zhi X-Y. NWNet: small-world network based orthogroup inference. Version 0.1.0.
+> https://github.com/MSE-Lab/NWNet
+
+This entry will be replaced by the paper upon publication.
 
 ## License
 
-NWNet is licensed under the GNU General Public License v3 (GPL-3.0-or-later). See [LICENSE](LICENSE).
+NWNet is licensed under the GNU General Public License v3 (GPL-3.0-or-later).
+See [LICENSE](https://github.com/MSE-Lab/NWNet/blob/master/LICENSE).
+
+Contact: Xiao-Yang Zhi ([xyzhi@ynu.edu.cn](mailto:xyzhi@ynu.edu.cn)).
