@@ -86,6 +86,7 @@ def run_pipeline(parameters: OrthogroupParameters) -> dict[str, object]:
         unassigned_count=len(unassigned),
         summary=summary,
         singlecopy_count=singlecopy_count,
+        softcore_rescued_count=len(rescued_records),
         benchmark_export=parameters.benchmark_export,
         benchmark_pair_count=benchmark_pair_count,
     )

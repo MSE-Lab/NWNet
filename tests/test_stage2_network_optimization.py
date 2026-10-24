@@ -28,9 +28,7 @@ from nwnet.network_optimization.graph_utils import (
 from nwnet.parameters import NetworkOptimizationParameters
 from nwnet.network_optimization.jobs import CcPairJob, is_job_complete, write_done_status
 from nwnet.network_optimization.pipeline import (
-    cc_database_status_path,
     cc_fasta_status_path,
-    is_cc_database_current,
     is_cc_fasta_current,
     run_pipeline,
 )
@@ -40,15 +38,15 @@ from nwnet.network_optimization.representatives import component_infos, select_r
 
 
 class Stage2Tests(unittest.TestCase):
-    def test_is_cc_database_current_asks_the_backend_for_the_database_file(self) -> None:
+    def test_is_database_current_requires_both_the_database_file_and_a_matching_sidecar(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             db_prefix = Path(tmp) / "cc_0"
-            write_json(cc_database_status_path(db_prefix), {"status": "done", "node_signature": "sig"})
             backend = get_backend("diamond")
-            self.assertFalse(is_cc_database_current(backend, db_prefix, "sig"))
+            write_json(backend.database_status_path(db_prefix), {"status": "done", "signature": "sig"})
+            self.assertFalse(backend.is_database_current(db_prefix, "sig"))
             db_prefix.with_suffix(".dmnd").write_text("", encoding="utf-8")
-            self.assertTrue(is_cc_database_current(backend, db_prefix, "sig"))
-            self.assertFalse(is_cc_database_current(backend, db_prefix, "other"))
+            self.assertTrue(backend.is_database_current(db_prefix, "sig"))
+            self.assertFalse(backend.is_database_current(db_prefix, "other"))
 
     def test_in_memory_and_streaming_base_filters_agree(self) -> None:
         proteins = {

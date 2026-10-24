@@ -7,6 +7,9 @@ from unittest.mock import patch
 
 from nwnet.cli import build_parser
 from nwnet.alignment import DEFAULT_MAX_TARGET_SEQS, SearchBackend, get_backend
+from nwnet.alignment.base import subject_signature
+from nwnet.alignment.diamond import _is_invalid_database_error
+from nwnet.core.io_utils import ensure_dir
 from nwnet.alignment.hits import HitFormatError, compute_coverage, compute_weight, iter_hits, parse_backend_hits
 from nwnet.initial_network.fasta import build_records, discover_fasta_files
 from nwnet.initial_network import InitialNetworkParameters, run_pipeline
@@ -309,14 +312,69 @@ class Stage1Tests(unittest.TestCase):
                     super().__init__()
                     self.built: list[Path] = []
 
+                def database_path(self, db_prefix: Path) -> Path:
+                    return db_prefix.with_suffix(".fakedb")
+
                 def make_database(self, subject_fasta: Path, db_prefix: Path) -> None:
                     self.built.append(db_prefix)
+                    ensure_dir(db_prefix.parent)
+                    self.database_path(db_prefix).write_text("", encoding="utf-8")
 
             backend = CapableFakeBackend()
             cache = prepare_subject_databases(parameters, backend, jobs)
             self.assertEqual(list(cache), [genomes[1].genome_index])
             self.assertEqual(backend.built, list(cache.values()))
             self.assertEqual(cache[genomes[1].genome_index].parent.name, "fakedb")
+
+            prepare_subject_databases(parameters, backend, jobs)
+            self.assertEqual(len(backend.built), 1)
+
+            _write_fasta(genomes[1].fasta_path, ">G2|b\nMMMMMMMMMK\n")
+            prepare_subject_databases(parameters, backend, jobs)
+            self.assertEqual(len(backend.built), 2)
+
+    def test_search_prebuilt_rebuilds_a_corrupt_database_once(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subject = root / "s.faa"
+            _write_fasta(subject, ">G1|a\nMMMMMMMMMM\n")
+            backend = get_backend("diamond")
+            db_prefix = root / "db"
+            raw_hits = root / "raw_hits.tsv"
+            builds: list[Path] = []
+            attempts: list[Path] = []
+
+            def fake_make_database(subject_fasta: Path, prefix: Path) -> None:
+                builds.append(prefix)
+                backend.database_path(prefix).write_text("db", encoding="utf-8")
+
+            def fake_search_database(query, prefix, hits, threads, evalue):
+                attempts.append(prefix)
+                if len(attempts) == 1:
+                    raise RuntimeError("Error: Database file is not a DIAMOND database.")
+                hits.write_text("", encoding="utf-8")
+                return hits
+
+            with (
+                patch.object(backend, "make_database", side_effect=fake_make_database),
+                patch.object(backend, "search_database", side_effect=fake_search_database),
+            ):
+                self.assertEqual(
+                    backend.search_prebuilt(subject, subject, db_prefix, raw_hits, 1, 1e-5),
+                    raw_hits,
+                )
+            self.assertEqual(len(builds), 2)
+            self.assertEqual(len(attempts), 2)
+            self.assertTrue(backend.is_database_current(db_prefix, subject_signature(subject)))
+
+    def test_invalid_database_error_detection(self) -> None:
+        for message, expected in (
+            ("Error: Database file is not a DIAMOND database.", True),
+            ("Opening the database... Error opening file /tmp/db", True),
+            ("Error: Invalid e-value", False),
+        ):
+            with self.subTest(message=message):
+                self.assertEqual(_is_invalid_database_error(message), expected)
 
     def test_cli_run_defaults_max_target_seqs(self) -> None:
         parser = build_parser()

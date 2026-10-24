@@ -5,9 +5,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+from nwnet.core.io_utils import read_json
 from nwnet.orthogroups.loader import GenomeInfo, ProteinInfo, read_proteins
 from nwnet.orthogroups.pipeline import run_pipeline
 from nwnet.orthogroups.rescue import (
+    SoftCoreRescueRecord,
     identify_candidate_softcore_clusters,
     rescue_softcore_clusters,
 )
@@ -81,6 +83,64 @@ class Stage4Tests(unittest.TestCase):
             pairs = (output / "Benchmark" / "ortholog_pairs.tsv").read_text(encoding="utf-8").splitlines()
             self.assertIn("G1|a\tG2|b", pairs)
             self.assertNotIn("G1|a\tG1|d", pairs)
+            stats = read_json(output / "OutputStats.json")
+            self.assertEqual(stats["singlecopy_orthogroup_count"], 1)
+            self.assertEqual(stats["softcore_rescued_count"], 0)
+
+    def test_output_stats_records_the_softcore_rescued_count(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            genomes = root / "genomes.tsv"
+            proteins = root / "proteins.tsv"
+            clusters = root / "clusters.tsv"
+            sequences = root / "protein_sequences.faa"
+            output = root / "Orthogroups" / "Orthogroups"
+
+            genomes.write_text(
+                "genome_index\tgenome_id\tfasta_path\n0\tG1\tg1.faa\n1\tG2\tg2.faa\n",
+                encoding="utf-8",
+            )
+            proteins.write_text(
+                "protein_index\tprotein_id\tgenome_index\tgenome_id\tlocal_protein_id\n"
+                "0\tG1|a\t0\tG1\ta\n"
+                "1\tG2|b\t1\tG2\tb\n",
+                encoding="utf-8",
+            )
+            clusters.write_text("cluster_id\tprotein_index\n1\t0\n1\t1\n", encoding="utf-8")
+            sequences.write_text(">0|G1|a\nMMMM\n>1|G2|b\nMMMM\n", encoding="utf-8")
+
+            record = SoftCoreRescueRecord(
+                cluster_id=1,
+                protein_index=1,
+                protein_id="G2|b",
+                genome_index=1,
+                genome_id="G2",
+                representative_protein_index=0,
+                representative_protein_id="G1|a",
+                bitscore=80.0,
+                identity=95.0,
+                coverage=0.9,
+                evalue=1e-20,
+            )
+            with patch(
+                "nwnet.orthogroups.pipeline.rescue_softcore_clusters",
+                return_value=({1: [0, 1]}, [record]),
+            ):
+                summary = run_pipeline(
+                    OrthogroupParameters(
+                        clusters_tsv=clusters,
+                        genomes_tsv=genomes,
+                        proteins_tsv=proteins,
+                        output_dir=output,
+                        sequence_fasta=sequences,
+                        softcore_rescue=True,
+                    )
+                )
+
+            self.assertEqual(summary["softcore_rescued_count"], 1)
+            stats = read_json(output / "OutputStats.json")
+            self.assertEqual(stats["softcore_rescued_count"], 1)
+            self.assertTrue((output / "SoftCore_Rescued.tsv").exists())
 
     def test_identify_candidate_softcore_clusters(self) -> None:
         # 20 genomes: cluster covering 19 genomes (95%) is candidate

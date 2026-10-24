@@ -299,7 +299,7 @@ def prepare_subject_databases(
     database_cache: dict[int, Path] = {}
     for genome in subject_genomes:
         db_prefix = database_dir / f"genome_{genome.genome_index}"
-        backend.make_database(genome.fasta_path, db_prefix)
+        backend.ensure_database(genome.fasta_path, db_prefix, force=parameters.force)
         database_cache[genome.genome_index] = db_prefix
     return database_cache
 

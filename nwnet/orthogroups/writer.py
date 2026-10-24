@@ -76,6 +76,7 @@ def write_output_stats(
     unassigned_count: int,
     summary: dict[str, int],
     singlecopy_count: int,
+    softcore_rescued_count: int,
     benchmark_export: str,
     benchmark_pair_count: int,
 ) -> None:
@@ -92,6 +93,7 @@ def write_output_stats(
             "shell_orthogroup_count": summary["Shell"],
             "cloud_orthogroup_count": summary["Cloud"],
             "singlecopy_orthogroup_count": singlecopy_count,
+            "softcore_rescued_count": softcore_rescued_count,
             "benchmark_export": benchmark_export,
             "benchmark_pair_count": benchmark_pair_count,
         },

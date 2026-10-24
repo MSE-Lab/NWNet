@@ -445,6 +445,13 @@ would save roughly 3% of Stage 1. The reason to prefer DIAMOND is the search its
 `--more-sensitive` mode. Use `--align-method blastp` when DIAMOND is unavailable or when
 you need BLAST-identical statistics, not for large datasets.
 
+A cached database is reused only when a `<database>.status.json` sidecar written next to it
+records a signature matching the subject it was built from: the SHA-256 of the subject FASTA for
+the genome databases of Stage 1 and the orphan make-up database, and the node signature of the
+component for the Stage 2 connected-component databases. One mechanism covers all three, so
+editing an input FASTA always rebuilds the affected databases and no timestamp comparison can
+silently reuse a stale one. `--force` rebuilds them unconditionally.
+
 Parallelization strategy:
 
 ```text
@@ -1163,9 +1170,14 @@ softcore_orthogroup_count
 shell_orthogroup_count
 cloud_orthogroup_count
 singlecopy_orthogroup_count
+softcore_rescued_count
 benchmark_export
 benchmark_pair_count
 ```
+
+`softcore_rescued_count` is the number of proteins moved into a candidate core cluster by the
+SoftCore rescue described in section 10.9. It is 0 when `--no-softcore-rescue` is used or when
+no candidate was rescued.
 
 ### 10.8 Benchmark Pairwise Output
 
@@ -1252,8 +1264,8 @@ coverage
 evalue
 ```
 
-The number of rescued proteins equals the number of rows in this file and is also reported in
-`nwnet.log`:
+The number of rescued proteins equals the number of rows in this file. It is also recorded as
+`softcore_rescued_count` in `OutputStats.json` and reported in `nwnet.log`:
 
 ```text
 SoftCore rescue complete: successfully rescued <N> proteins into candidate core clusters.

@@ -55,16 +55,13 @@ class DiamondBackend(SearchBackend):
         threads: int,
         evalue: float,
     ) -> Path:
-        self.make_database(subject_fasta, db_prefix)
+        self.ensure_database(subject_fasta, db_prefix)
         try:
             return self.search_database(query_fasta, db_prefix, raw_hits, threads, evalue)
         except RuntimeError as exc:
             if not _is_invalid_database_error(str(exc)):
                 raise
-            db_path = self.database_path(db_prefix)
-            if db_path.exists():
-                db_path.unlink()
-            self.make_database(subject_fasta, db_prefix)
+            self.ensure_database(subject_fasta, db_prefix, force=True)
             return self.search_database(query_fasta, db_prefix, raw_hits, threads, evalue)
 
     def database_path(self, db_prefix: Path) -> Path:
@@ -72,11 +69,6 @@ class DiamondBackend(SearchBackend):
 
     def make_database(self, subject_fasta: Path, db_prefix: Path) -> None:
         ensure_dir(db_prefix.parent)
-        db_path = self.database_path(db_prefix)
-        if db_path.exists() and db_path.stat().st_mtime >= subject_fasta.stat().st_mtime:
-            return
-        if db_path.exists():
-            db_path.unlink()
         run_command(["diamond", "makedb", "--in", str(subject_fasta), "--db", str(db_prefix)])
 
     def search_database(self, query_fasta: Path, db_prefix: Path, raw_hits: Path, threads: int, evalue: float) -> Path:
@@ -112,5 +104,12 @@ class DiamondBackend(SearchBackend):
 
 
 def _is_invalid_database_error(message: str) -> bool:
+    # DIAMOND reports a truncated or otherwise unusable database either by name or, for short
+    # garbage files, as a plain "Error opening file"; both mean the cached database must be
+    # rebuilt rather than propagated as a search failure.
     normalized = message.lower()
-    return "not a diamond database" in normalized or "database file is not a diamond database" in normalized
+    return (
+        "not a diamond database" in normalized
+        or "database file is not a diamond database" in normalized
+        or "error opening file" in normalized
+    )

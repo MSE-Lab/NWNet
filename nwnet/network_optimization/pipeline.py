@@ -487,31 +487,18 @@ def prepare_cc_databases(
     db_dir = parameters.output_dir / "cc_databases" / backend.name
     ensure_dir(db_dir)
     db_by_cc = {cc_id: db_dir / f"cc_{cc_id}" for cc_id in subject_cc_ids}
+    signatures = {cc_id: node_signature(_cc_nodes_from_fasta(cc_fastas[cc_id])) for cc_id in subject_cc_ids}
     missing = [
         cc_id
         for cc_id in subject_cc_ids
-        if parameters.force
-        or not is_cc_database_current(
-            backend,
-            db_by_cc[cc_id],
-            node_signature(_cc_nodes_from_fasta(cc_fastas[cc_id])),
-        )
+        if parameters.force or not backend.is_database_current(db_by_cc[cc_id], signatures[cc_id])
     ]
     if not missing:
         log(f"Reusing cached {backend.name} CC databases: {len(subject_cc_ids)}")
         return db_by_cc
     log(f"Preparing cached {backend.name} CC databases: missing={len(missing)}, total={len(subject_cc_ids)}")
     for completed, cc_id in enumerate(missing, start=1):
-        signature = node_signature(_cc_nodes_from_fasta(cc_fastas[cc_id]))
-        backend.make_database(cc_fastas[cc_id], db_by_cc[cc_id])
-        write_json(
-            cc_database_status_path(db_by_cc[cc_id]),
-            {
-                "cc_id": cc_id,
-                "node_signature": signature,
-                "status": "done",
-            },
-        )
+        backend.ensure_database(cc_fastas[cc_id], db_by_cc[cc_id], signature=signatures[cc_id], force=True)
         progress_bar(f"Prepare {backend.name} CC DB", completed, len(missing))
     return db_by_cc
 
@@ -576,25 +563,11 @@ def cc_fasta_status_path(path: Path) -> Path:
     return path.with_suffix(path.suffix + ".status.json")
 
 
-def cc_database_status_path(db_prefix: Path) -> Path:
-    return db_prefix.with_suffix(".status.json")
-
-
 def is_cc_fasta_current(path: Path, signature: str) -> bool:
     if not path.exists():
         return False
     try:
         status = read_json(cc_fasta_status_path(path))
-    except Exception:
-        return False
-    return status.get("status") == "done" and status.get("node_signature") == signature
-
-
-def is_cc_database_current(backend: SearchBackend, db_prefix: Path, signature: str) -> bool:
-    if not backend.database_path(db_prefix).exists():
-        return False
-    try:
-        status = read_json(cc_database_status_path(db_prefix))
     except Exception:
         return False
     return status.get("status") == "done" and status.get("node_signature") == signature
