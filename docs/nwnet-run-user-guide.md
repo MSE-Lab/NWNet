@@ -185,6 +185,9 @@ output/
         raw_hits.tsv
         hits.tsv
         status.json
+      unassigned_makeup/
+        hits.tsv
+        status.json
 
     manifests/
       comparison_jobs.tsv
@@ -224,16 +227,25 @@ output/
         adaptive_cc_metrics.tsv
         mcl_metrics.json
 
+    orthogroups/
+      softcore_rescue/
+        softcore_queries.faa
+        softcore_representatives.faa
+        raw_hits.tsv
+
   Orthogroups/
     Orthogroups.txt
     Summary.txt
     Singlecopy.csv
     UnassignedGenes.txt
     Orthogroups.GeneCount.tsv
+    SoftCore_Rescued.tsv
     OutputStats.json
     Benchmark/
       ortholog_pairs.tsv
 ```
+
+`SoftCore_Rescued.tsv` is only written when the SoftCore rescue step (see 10.9) actually rescues at least one protein.
 
 If you add at runtime:
 
@@ -252,6 +264,7 @@ output/
     Singlecopy.csv
     UnassignedGenes.txt
     Orthogroups.GeneCount.tsv
+    SoftCore_Rescued.tsv
     OutputStats.json
     Benchmark/
       ortholog_pairs.tsv
@@ -386,6 +399,20 @@ Alignment tools:
 --align-method blastp
 ```
 
+When DIAMOND is used, its sensitivity is controlled separately:
+
+```text
+--diamond-mode fast             DIAMOND default mode, no sensitivity flag is passed
+--diamond-mode mid-sensitive    passes --mid-sensitive
+--diamond-mode sensitive        passes --sensitive
+--diamond-mode more-sensitive   passes --more-sensitive, default
+```
+
+Higher sensitivity recovers more remote homologs at the cost of runtime. The mode
+is part of the job signature, so changing it invalidates completed alignment jobs
+and they are recomputed on the next run. The parameter has no effect when
+`--align-method blastp` is used.
+
 Parallelization strategy:
 
 ```text
@@ -395,6 +422,40 @@ per-job thread count is at least 1, and at most 4 by default
 ```
 
 For cross-CC all-to-all edge-filling jobs, the per-job thread count is fixed to 1 to increase the number of parallel jobs.
+
+While alignment jobs are running, finished genome pairs are filtered into network edges
+concurrently:
+
+```text
+--rbh-parallel-jobs   number of completed genome pairs filtered at once, default half of --threads
+```
+
+Raising it shortens the tail of Stage 1 on many-genome datasets; lowering it to 1 makes
+Stage 1 use less memory.
+
+### 7.3.1 Orphan-protein Makeup Alignment
+
+The small-world genome graph only compares a subset of genome pairs, so a protein can end
+up without a single hit simply because its true homologs live in genomes it was never
+compared against. After the genome-pair jobs finish, NWNet therefore collects every protein
+that appears in no retained hit and aligns those orphans against all protein sequences:
+
+```text
+--unassigned-makeup      perform the makeup alignment, default
+--no-unassigned-makeup   skip it
+```
+
+Output and resume state:
+
+```text
+output/intermediates/alignments/unassigned_makeup/hits.tsv
+output/intermediates/alignments/unassigned_makeup/status.json
+```
+
+The makeup hits are merged into the initial network together with the genome-pair hits and
+obey the same `--min-identity` / `--min-coverage` / `--max-evalue` filters. The step is
+resumable and is skipped automatically when no orphan protein exists. Disabling it makes
+Stage 1 faster but typically leaves more genes in `UnassignedGenes.txt`.
 
 ### 7.4 Hit Filtering and Weighting
 
@@ -807,7 +868,20 @@ Small CCs are output directly as a single cluster:
 --min-cc-size-for-adaptive-mcl 10
 ```
 
-Large CCs undergo Louvain modularity analysis.
+Before any Louvain analysis, a CC that already looks like a single-copy core family is
+exempted from splitting (`core_single_copy_override`): if it covers a large enough fraction
+of all genomes and most of the covered genomes contribute exactly one copy, Louvain is
+skipped and the default inflation is used.
+
+```text
+--genome-coverage-threshold 0.9   minimum fraction of genomes the CC must cover
+--single-copy-threshold 0.9       minimum fraction of covered genomes with exactly one copy
+```
+
+Lowering either threshold protects more families from being split; raising them to a value
+above 1.0 effectively disables the override.
+
+All remaining large CCs undergo Louvain modularity analysis.
 
 If:
 
@@ -908,6 +982,7 @@ mcl_action
 
 ```text
 skip_small_cc
+core_single_copy_override
 default_inflation
 adaptive_inflation
 ```
@@ -1078,6 +1153,84 @@ No header.
 
 Only protein pairs from different genomes are output; paralog pairs within the same genome are not output.
 
+### 10.9 SoftCore Targeted Representative Rescue
+
+A cluster that covers almost every genome in single copy, yet misses one or a few genomes, is
+usually a true core family whose remaining members were lost by the upstream filters (a weak
+hit below the thresholds, a genome pair the small-world graph never compared, or an MCL split).
+Before the orthogroups are numbered and written, Stage 4 therefore performs one targeted
+alignment round that tries to close such clusters. It is enabled by default:
+
+```text
+--softcore-rescue      perform the rescue, default
+--no-softcore-rescue   skip it
+```
+
+Procedure:
+
+1. **Candidate selection.** A cluster qualifies when its genome coverage lies in the SoftCore
+   window `[--softcore-coverage-threshold, 0.99)`, the fraction of covered genomes with exactly
+   one copy reaches `--softcore-single-copy-threshold`, and it misses at most
+   `max(1, round(0.05 x genome_count))` genomes. Up to two of its members are taken as
+   representatives.
+2. **Query pool.** Only proteins that are still unassigned or sit in a cluster of at most two
+   members, and that belong to a missing genome of some candidate, are used as queries. The
+   rescue therefore never steals members from established orthogroups.
+3. **Targeted alignment.** The query set is searched against the representative set with
+   `--align-method` / `--diamond-mode` and the `--threads` budget, using its own quality filters:
+
+   ```text
+   --softcore-min-identity           20.0
+   --softcore-min-coverage           0.5
+   --softcore-max-evalue             1e-5
+   ```
+
+4. **Unambiguous assignment.** Per query only the best cluster is kept, and per
+   (cluster, missing genome) at most one protein is rescued, resolved in descending bitscore
+   order, so one protein can never be added to two clusters. Source clusters that lose all their
+   members are dropped.
+
+Intermediate files and the rescue report:
+
+```text
+output/intermediates/orthogroups/softcore_rescue/softcore_queries.faa
+output/intermediates/orthogroups/softcore_rescue/softcore_representatives.faa
+output/Orthogroups/SoftCore_Rescued.tsv
+```
+
+`SoftCore_Rescued.tsv` is written only when at least one protein is rescued, and has the fields:
+
+```text
+cluster_id
+protein_index
+protein_id
+genome_index
+genome_id
+representative_protein_index
+representative_protein_id
+bitscore
+identity
+coverage
+evalue
+```
+
+The number of rescued proteins equals the number of rows in this file and is also reported in
+`nwnet.log`:
+
+```text
+SoftCore rescue complete: successfully rescued <N> proteins into candidate core clusters.
+```
+
+Notes:
+
+- The step runs an extra alignment, so it adds runtime; use `--no-softcore-rescue` for the
+  fastest possible run or when you want the raw MCL result.
+- It is skipped silently when `protein_sequences.faa` is unavailable (for example when Stage 4
+  is re-run against an intermediates directory that was already cleaned).
+- Raising `--softcore-min-identity` / `--softcore-min-coverage` or lowering
+  `--softcore-max-evalue` makes the rescue more conservative; lowering
+  `--softcore-coverage-threshold` widens the candidate window.
+
 ## 11. Key Parameter Summary
 
 ### 11.1 Input/Output
@@ -1095,12 +1248,17 @@ Only protein pairs from different genomes are output; paralog pairs within the s
 ### 11.2 Alignment Parameters
 
 ```text
---align-method   diamond / blastp, default diamond
---threads        total thread count
---min-identity   default 20.0
---min-coverage   default 0.5
---max-evalue     default 1e-5
---weighting      identity / bitscore / evalue / normbitscore, default normbitscore
+--align-method        diamond / blastp, default diamond
+--diamond-mode        fast / mid-sensitive / sensitive / more-sensitive, default more-sensitive
+                      (only used with --align-method diamond)
+--threads             total thread count
+--rbh-parallel-jobs   genome pairs filtered concurrently in Stage 1, default half of --threads
+--min-identity        default 20.0
+--min-coverage        default 0.5
+--max-evalue          default 1e-5
+--weighting           identity / bitscore / evalue / normbitscore, default normbitscore
+--unassigned-makeup / --no-unassigned-makeup
+                      makeup alignment for orphan proteins after Stage 1, default enabled
 ```
 
 ### 11.3 Small-world Network Parameters
@@ -1133,13 +1291,29 @@ Only protein pairs from different genomes are output; paralog pairs within the s
 --modularity-threshold             default 0.3
 --inflation-min                    default 1.2
 --inflation-max                    default 1.5
+--genome-coverage-threshold        default 0.9 (core single-copy override)
+--single-copy-threshold            default 0.9 (core single-copy override)
 --copy-number-threshold            default 2.0
---post-mcl-refinement              default true
+--post-mcl-refinement / --no-post-mcl-refinement
+                                   default true
 --post-mcl-min-connectivity        default 0.5
 --post-mcl-min-genome-jaccard      default 0.8
 ```
 
-### 11.6 Result Export Parameters
+### 11.6 SoftCore Rescue Parameters
+
+```text
+--softcore-rescue / --no-softcore-rescue   default enabled
+--softcore-coverage-threshold              default 0.95
+--softcore-single-copy-threshold           default 0.90
+--softcore-min-identity                    default 20.0
+--softcore-min-coverage                    default 0.5
+--softcore-max-evalue                      default 1e-5
+```
+
+See 10.9 for the mechanism and output files.
+
+### 11.7 Result Export Parameters
 
 ```text
 --benchmark-export none
@@ -1293,7 +1467,6 @@ nwnet/
     factory.py           align_method-to-backend selection
     diamond.py           DIAMOND backend
     blastp.py            BLASTP backend
-    mmseqs.py            MMseqs2 backend
     hits.py              hit parsing, filtering, and weight computation
 
   initial_network/
