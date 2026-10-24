@@ -55,10 +55,9 @@ def build_newman_watts_strogatz(
         raise ValueError("p must be between 0 and 1.")
     adjusted_k, warnings = normalize_k(n, k, user_supplied_k)
     rng = random.Random(seed)
-    edge_set: set[tuple[int, int]] = set()
 
     if n == 2:
-        edge_set.add((0, 1))
+        edge_set: set[tuple[int, int]] = {(0, 1)}
     else:
         nodes = list(range(n))
         edge_set, adjacency, ring_edges = _newman_watts_ring(n, adjusted_k)

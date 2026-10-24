@@ -32,6 +32,48 @@ from nwnet.network_optimization.representatives import component_infos, select_r
 
 
 class Stage2Tests(unittest.TestCase):
+    def test_in_memory_and_streaming_base_filters_agree(self) -> None:
+        proteins = {
+            0: ProteinInfo(0, "G1|a", 0, "G1", "a"),
+            1: ProteinInfo(1, "G2|b", 1, "G2", "b"),
+            2: ProteinInfo(2, "G2|c", 1, "G2", "c"),
+            3: ProteinInfo(3, "G3|d", 2, "G3", "d"),
+        }
+        edges = [
+            EdgeRecord(0, 1, 0.9, identity=90, coverage=1.0, evalue=1e-50, bitscore=200),
+            EdgeRecord(1, 0, 0.9, identity=90, coverage=1.0, evalue=1e-50, bitscore=200),
+            EdgeRecord(0, 2, 0.4, identity=40, coverage=1.0, evalue=1e-10, bitscore=80),
+            EdgeRecord(2, 0, 0.4, identity=40, coverage=1.0, evalue=1e-10, bitscore=80),
+            EdgeRecord(0, 3, 0.7, identity=70, coverage=1.0, evalue=1e-30, bitscore=150),
+            EdgeRecord(3, 0, 0.7, identity=70, coverage=1.0, evalue=1e-30, bitscore=150),
+            EdgeRecord(1, 2, 0.8, identity=80, coverage=1.0, evalue=1e-40, bitscore=180),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            network = root / "initial_network.tsv"
+            rows = ["source_protein_index\ttarget_protein_index\tweight\tidentity\tcoverage\tevalue\tbitscore"]
+            rows += [
+                f"{e.source}\t{e.target}\t{e.weight}\t{e.identity}\t{e.coverage}\t{e.evalue}\t{e.bitscore}"
+                for e in edges
+            ]
+            network.write_text("\n".join(rows) + "\n", encoding="utf-8")
+            for method in ("RBH", "cutoff", "GBR", "GBR_MAD"):
+                with self.subTest(method=method):
+                    in_memory = sorted(
+                        (edge.source, edge.target, round(edge.weight, 6))
+                        for edge in apply_base_filter(edges, proteins, method, min_weight=0.5)
+                    )
+                    output = root / f"base_{method}.tsv"
+                    count = write_base_filter_from_file(network, output, proteins, method, min_weight=0.5)
+                    streamed = sorted(
+                        (int(a), int(b), round(float(w), 6))
+                        for a, b, w in (
+                            line.split("\t") for line in output.read_text(encoding="utf-8").splitlines()[1:]
+                        )
+                    )
+                    self.assertEqual(in_memory, streamed)
+                    self.assertEqual(count, len(in_memory))
+
     def test_deduplicate_keeps_max_weight_undirected_edge(self) -> None:
         edges = [
             EdgeRecord(2, 1, 0.3, identity=30),
@@ -545,20 +587,16 @@ class Stage2Tests(unittest.TestCase):
             )
             sequence_fasta.write_text(">0|G1|a\nMMMM\n>1|G2|b\nMMMM\n", encoding="utf-8")
 
-            with patch(
-                "nwnet.network_optimization.pipeline.apply_base_filter_from_file",
-                side_effect=AssertionError("Stage 2 should write base_network.tsv instead of returning base_edges"),
-            ):
-                summary = run_pipeline(
-                    NetworkOptimizationParameters(
-                        input_network=initial_network,
-                        proteins_tsv=proteins_tsv,
-                        sequence_fasta=sequence_fasta,
-                        output_dir=output_dir,
-                        network_method="cutoff",
-                        min_cc_size_for_representatives=5,
-                    )
+            summary = run_pipeline(
+                NetworkOptimizationParameters(
+                    input_network=initial_network,
+                    proteins_tsv=proteins_tsv,
+                    sequence_fasta=sequence_fasta,
+                    output_dir=output_dir,
+                    network_method="cutoff",
+                    min_cc_size_for_representatives=5,
                 )
+            )
 
             self.assertEqual(summary["base_edge_count"], 1)
             self.assertTrue((output_dir / "base_network.tsv").exists())

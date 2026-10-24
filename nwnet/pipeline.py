@@ -8,8 +8,6 @@ from pathlib import Path
 from time import perf_counter
 
 from nwnet.initial_network.pipeline import run_pipeline as run_initial_network_pipeline
-from nwnet.mcl.pipeline import run_pipeline as run_mcl_pipeline
-from nwnet.network_optimization.pipeline import run_pipeline as run_network_optimization_pipeline
 from nwnet.orthogroups.pipeline import run_pipeline as run_orthogroup_pipeline
 from nwnet.core.memory import release_memory
 from nwnet.core.progress import configure_log_file, log, stage

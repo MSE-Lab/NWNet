@@ -20,10 +20,6 @@ class NetworkStats:
     edge_count: int
 
 
-def read_optimized_network(path: Path) -> list[MclEdge]:
-    return list(iter_optimized_network(path))
-
-
 def iter_optimized_network(path: Path) -> Iterator[MclEdge]:
     with path.open("r", encoding="utf-8") as handle:
         header = handle.readline().rstrip("\n").split("\t")
@@ -115,9 +111,3 @@ def read_clusters(path: Path) -> list[list[int]]:
     return [sorted(cluster_map[key]) for key in sorted(cluster_map)]
 
 
-def nodes_from_edges(edges: list[MclEdge]) -> set[int]:
-    nodes: set[int] = set()
-    for edge in edges:
-        nodes.add(edge.source)
-        nodes.add(edge.target)
-    return nodes

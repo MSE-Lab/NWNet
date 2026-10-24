@@ -188,7 +188,12 @@ def write_hits(path: Path, hits: Iterable[AlignmentHit]) -> None:
 
 def iter_hits(path: Path):
     with path.open("r", encoding="utf-8") as handle:
-        header = handle.readline().rstrip("\n").split("\t")
+        header_line = handle.readline()
+        if not header_line.strip():
+            # An empty file carries no hits; only a non-empty file is required to
+            # declare a well-formed header.
+            return
+        header = header_line.rstrip("\n").split("\t")
         required = [
             "query_protein_index",
             "subject_protein_index",
@@ -210,10 +215,15 @@ def iter_hits(path: Path):
                 "query_length": header.index("query_length"),
                 "subject_length": header.index("subject_length"),
             }
-        for raw_line in handle:
+        for line_number, raw_line in enumerate(handle, start=2):
+            if not raw_line.strip():
+                continue
             fields = raw_line.rstrip("\n").split("\t")
             if len(fields) < len(header):
-                continue
+                raise HitFormatError(
+                    f"{path}:{line_number} has {len(fields)} column(s) but the header declares "
+                    f"{len(header)}; the file is probably truncated."
+                )
             yield AlignmentHit(
                 query_protein_index=int(fields[index["query_protein_index"]]),
                 subject_protein_index=int(fields[index["subject_protein_index"]]),

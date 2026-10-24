@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from nwnet.cli import build_parser
 from nwnet.alignment import DEFAULT_MAX_TARGET_SEQS, get_backend
-from nwnet.alignment.hits import compute_coverage, compute_weight, parse_backend_hits
+from nwnet.alignment.hits import HitFormatError, compute_coverage, compute_weight, iter_hits, parse_backend_hits
 from nwnet.initial_network.fasta import build_records, discover_fasta_files
 from nwnet.initial_network import InitialNetworkParameters, run_pipeline
 from nwnet.initial_network.jobs import is_job_complete
@@ -179,13 +179,7 @@ class Stage1Tests(unittest.TestCase):
             _write_fasta(input_dir / "g2.faa", ">G2|b\nMMMMMMMMMM\n")
             fake_backend = FakeBackend()
 
-            with (
-                patch("nwnet.initial_network.pipeline.get_backend", return_value=fake_backend),
-                patch(
-                    "nwnet.initial_network.pipeline.merge_completed_hits",
-                    side_effect=AssertionError("initial network should be streamed from completed hit files"),
-                ),
-            ):
+            with patch("nwnet.initial_network.pipeline.get_backend", return_value=fake_backend):
                 summary = run_pipeline(
                     InitialNetworkParameters(input_dir=input_dir, output_dir=output_dir, threads=4, k=1, weighting="identity")
                 )
@@ -255,6 +249,26 @@ class Stage1Tests(unittest.TestCase):
         )
         parameters = pipeline_parameters_from_args(args)
         self.assertIsNone(parameters.rbh_parallel_jobs)
+
+    def test_iter_hits_returns_nothing_for_an_empty_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "hits.tsv"
+            path.write_text("", encoding="utf-8")
+            self.assertEqual(list(iter_hits(path)), [])
+
+    def test_iter_hits_rejects_a_truncated_row(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "hits.tsv"
+            path.write_text(
+                "query_protein_index\tsubject_protein_index\tquery_genome_index\tsubject_genome_index\t"
+                "identity\tcoverage\tevalue\tbitscore\tweight\n"
+                "0\t1\t0\t1\t50\t1.0\t1e-20\t100\t0.5\n"
+                "0\t2\t0\t1\t50\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(HitFormatError) as caught:
+                list(iter_hits(path))
+            self.assertIn("truncated", str(caught.exception))
 
     def test_cli_run_defaults_max_target_seqs(self) -> None:
         parser = build_parser()

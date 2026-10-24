@@ -14,7 +14,6 @@ from nwnet.core.scheduler import choose_thread_layout
 from nwnet.core.signatures import node_signature
 
 from .base_filters import (
-    apply_base_filter_from_file,
     deduplicate_detailed_undirected_edges,
     deduplicate_undirected_edges,
     requires_job_based_rbh,

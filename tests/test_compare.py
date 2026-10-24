@@ -13,17 +13,11 @@ from nwnet.compare import (
     fowlkes_mallows_score,
     homogeneity_completeness_v_measure,
     load_cluster_set,
-    mutual_info_score,
     normalized_mutual_info_score,
     run_comparison,
     write_comparison_reports,
 )
 from nwnet.compare.loader import resolve_cluster_file
-from nwnet.compare.metrics import (
-    compute_og_matches,
-    detect_merge_events,
-    detect_split_events,
-)
 
 
 class TestCompareMetrics(unittest.TestCase):

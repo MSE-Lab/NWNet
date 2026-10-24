@@ -19,5 +19,3 @@ def node_signature(nodes: Iterable[int]) -> str:
     return stable_digest(sorted(int(node) for node in nodes))
 
 
-def parameter_signature(parameters: dict[str, object]) -> str:
-    return stable_digest([parameters])

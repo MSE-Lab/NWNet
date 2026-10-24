@@ -74,10 +74,6 @@ def connected_component_labels(edges: list[WeightedEdge]) -> tuple[dict[int, int
     return node_to_cc, len(root_to_cc)
 
 
-def edge_count_for_component(edges: list[WeightedEdge], component: set[int]) -> int:
-    return sum(1 for edge in edges if edge.source in component and edge.target in component)
-
-
 def weighted_degree(edges: list[WeightedEdge]) -> dict[int, float]:
     degree: dict[int, float] = {}
     for edge in edges:

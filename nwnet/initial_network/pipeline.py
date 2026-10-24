@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from nwnet.alignment import SearchBackend, get_backend
-from nwnet.alignment.hits import iter_hits, parse_backend_hits, read_hits, write_hits
+from nwnet.alignment.hits import iter_hits, parse_backend_hits, write_hits
 from nwnet.core.io_utils import atomic_replace, ensure_dir, write_tsv
 from nwnet.core.memory import release_memory
 from nwnet.core.models import AlignmentHit, GenomeRecord, ProteinRecord
@@ -83,7 +83,15 @@ def run_pipeline(parameters: InitialNetworkParameters) -> dict[str, object]:
     if pending_jobs:
         log(f"Running genome-pair alignments with {parameters.align_method}")
         backend.check_available()
-        run_jobs(parameters, backend, proteins, pending_jobs, layout.threads_per_job, layout.parallel_jobs)
+        run_jobs(
+            parameters,
+            backend,
+            proteins,
+            pending_jobs,
+            layout.threads_per_job,
+            layout.parallel_jobs,
+            alignment_parameters,
+        )
         log("Genome-pair alignments finished")
     else:
         log("No pending genome-pair alignments; all completed jobs are reused")
@@ -198,9 +206,9 @@ def run_jobs(
     jobs: list[ComparisonJob],
     threads_per_job: int,
     parallel_jobs: int,
+    alignment_parameters: dict[str, object],
 ) -> None:
     protein_by_id = protein_lookup(proteins)
-    alignment_parameters = make_alignment_parameters(parameters)
     database_cache = prepare_subject_databases(parameters, backend, jobs)
     with ThreadPoolExecutor(max_workers=parallel_jobs) as executor:
         futures = [
@@ -296,25 +304,6 @@ def prepare_subject_databases(
     return database_cache
 
 
-def merge_completed_hits(
-    alignments_dir: Path,
-    jobs: list[ComparisonJob],
-    align_method: str,
-    alignment_parameters: dict[str, object],
-    include_makeup: bool = True,
-) -> list[AlignmentHit]:
-    merged: list[AlignmentHit] = []
-    for job in jobs:
-        path = job_dir(alignments_dir, job)
-        if is_job_complete(path, job=job, align_method=align_method, parameters=alignment_parameters):
-            merged.extend(read_hits(path / "hits.tsv"))
-    if include_makeup:
-        makeup_hits_path = alignments_dir / "unassigned_makeup" / "hits.tsv"
-        if makeup_hits_path.exists():
-            merged.extend(read_hits(makeup_hits_path))
-    return merged
-
-
 def write_initial_network_from_completed_hits(
     alignments_dir: Path,
     output_dir: Path,
@@ -337,61 +326,33 @@ def write_initial_network_from_completed_hits(
             job_path = job_dir(alignments_dir, job)
             if not is_job_complete(job_path, job=job, align_method=align_method, parameters=alignment_parameters):
                 continue
-            for hit in iter_hits(job_path / "hits.tsv"):
-                handle.write(
-                    "\t".join(
-                        [
-                            str(hit.query_protein_index),
-                            str(hit.subject_protein_index),
-                            f"{hit.weight:.6g}",
-                            f"{hit.identity:.6g}",
-                            f"{hit.coverage:.6g}",
-                            f"{hit.evalue:.6g}",
-                            f"{hit.bitscore:.6g}",
-                        ]
-                    )
-                    + "\n"
-                )
-                count += 1
+            count += _write_network_rows(handle, job_path / "hits.tsv")
         if include_makeup:
             makeup_hits_path = alignments_dir / "unassigned_makeup" / "hits.tsv"
             if makeup_hits_path.exists():
-                for hit in iter_hits(makeup_hits_path):
-                    handle.write(
-                        "\t".join(
-                            [
-                                str(hit.query_protein_index),
-                                str(hit.subject_protein_index),
-                                f"{hit.weight:.6g}",
-                                f"{hit.identity:.6g}",
-                                f"{hit.coverage:.6g}",
-                                f"{hit.evalue:.6g}",
-                                f"{hit.bitscore:.6g}",
-                            ]
-                        )
-                        + "\n"
-                    )
-                    count += 1
+                count += _write_network_rows(handle, makeup_hits_path)
     return count
 
 
-def write_initial_network(output_dir: Path, hits: list[AlignmentHit]) -> None:
-    write_tsv(
-        output_dir / "initial_network" / "initial_protein_network.tsv",
-        ["source_protein_index", "target_protein_index", "weight", "identity", "coverage", "evalue", "bitscore"],
-        (
-            [
-                hit.query_protein_index,
-                hit.subject_protein_index,
-                f"{hit.weight:.6g}",
-                f"{hit.identity:.6g}",
-                f"{hit.coverage:.6g}",
-                f"{hit.evalue:.6g}",
-                f"{hit.bitscore:.6g}",
-            ]
-            for hit in hits
-        ),
-    )
+def _write_network_rows(handle, hits_path: Path) -> int:
+    count = 0
+    for hit in iter_hits(hits_path):
+        handle.write(
+            "\t".join(
+                [
+                    str(hit.query_protein_index),
+                    str(hit.subject_protein_index),
+                    f"{hit.weight:.6g}",
+                    f"{hit.identity:.6g}",
+                    f"{hit.coverage:.6g}",
+                    f"{hit.evalue:.6g}",
+                    f"{hit.bitscore:.6g}",
+                ]
+            )
+            + "\n"
+        )
+        count += 1
+    return count
 
 
 def write_job_manifest(

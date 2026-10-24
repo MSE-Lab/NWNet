@@ -86,18 +86,6 @@ def meta_components(
     return infos
 
 
-def cc_pair_jobs(meta_info: list[MetaComponentInfo]) -> list[tuple[int, int, int]]:
-    jobs: list[tuple[int, int, int]] = []
-    for meta_component in meta_info:
-        if meta_component.skipped:
-            continue
-        cc_ids = sorted(meta_component.cc_ids)
-        for left_index, left in enumerate(cc_ids):
-            for right in cc_ids[left_index + 1 :]:
-                jobs.append((meta_component.meta_component_id, left, right))
-    return jobs
-
-
 def direct_cc_pair_jobs(
     meta_info: list[MetaComponentInfo],
     bridge_edges: list[WeightedEdge],

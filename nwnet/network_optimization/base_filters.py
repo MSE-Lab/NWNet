@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from nwnet.alignment.hits import iter_hits
+from nwnet.core.progress import log
 
 from .graph_io import (
     EdgeRecord,
@@ -14,18 +15,24 @@ from .graph_io import (
     iter_initial_network,
     normalize_edge,
     pack_directed_pair,
-    pack_undirected_pair,
     write_weighted_edge_stream,
 )
 
 
 BestHitTargets = int | tuple[int, ...]
 GenomeIndexLookup = list[int] | dict[int, int]
+# Filters need two or three passes over the edges, so callers supply a factory that
+# returns a fresh iterable instead of a single consumable iterator. This lets the same
+# implementation serve both an in-memory list and a re-readable file stream.
+EdgeSource = Callable[[], Iterable[EdgeRecord]]
 # Above this genome count, in-memory global RBH filtering is refused and the job-based
 # variant (which streams the per-genome-pair alignment files) is required instead. This is
 # a memory guard rather than a tuning knob: the switch is automatic whenever the caller
 # supplies alignments_dir and comparison_jobs_tsv.
 JOB_BASED_RBH_GENOME_THRESHOLD = 500
+# Added to a query's strongest outgoing weight so that the ">= threshold" test can never
+# succeed for queries that have no reciprocal best hit at all.
+GBR_NO_RBH_EPSILON = 1e-12
 
 
 def deduplicate_undirected_edges(edges: Iterable[WeightedEdge]) -> list[WeightedEdge]:
@@ -49,49 +56,14 @@ def deduplicate_detailed_undirected_edges(edges: Iterable[EdgeRecord]) -> list[E
     return list(best.values())
 
 
-def count_deduplicated_undirected_edges(edges: Iterable[WeightedEdge]) -> int:
-    seen: set[int] = set()
-    for edge in edges:
-        if edge.source == edge.target:
-            continue
-        seen.add(pack_undirected_pair(edge.source, edge.target))
-    return len(seen)
-
-
 def apply_base_filter(
     edges: list[EdgeRecord],
     proteins: dict[int, ProteinInfo],
     method: str,
     min_weight: float,
 ) -> list[WeightedEdge]:
-    if method == "RBH":
-        _ensure_global_rbh_allowed(proteins)
-        return filter_rbh(edges, proteins)
-    if method == "cutoff":
-        return deduplicate_undirected_edges(edge for edge in edges if edge.weight >= min_weight)
-    if method == "GBR":
-        return filter_gbr(edges, proteins)
-    if method == "GBR_MAD":
-        return filter_gbr_mad(edges, proteins)
-    raise ValueError(f"Unsupported network_method: {method}")
-
-
-def apply_base_filter_from_file(
-    path: Path,
-    proteins: dict[int, ProteinInfo],
-    method: str,
-    min_weight: float,
-) -> list[WeightedEdge]:
-    if method == "RBH":
-        _ensure_global_rbh_allowed(proteins)
-        return filter_rbh_from_file(path, proteins)
-    if method == "cutoff":
-        return deduplicate_undirected_edges(edge for edge in iter_initial_network(path) if edge.weight >= min_weight)
-    if method == "GBR":
-        return filter_gbr_from_file(path, proteins)
-    if method == "GBR_MAD":
-        return filter_gbr_mad_from_file(path, proteins)
-    raise ValueError(f"Unsupported network_method: {method}")
+    """Filter an in-memory edge list. The streaming counterpart is write_base_filter_from_file()."""
+    return list(_apply_base_filter(lambda: edges, proteins, method, min_weight))
 
 
 def write_base_filter_from_file(
@@ -101,18 +73,27 @@ def write_base_filter_from_file(
     method: str,
     min_weight: float,
 ) -> int:
+    """Filter an initial-network file and stream the result to disk without materialising it."""
+    edges = _apply_base_filter(lambda: iter_initial_network(input_path), proteins, method, min_weight)
+    return write_weighted_edge_stream(output_path, edges)
+
+
+def _apply_base_filter(
+    edge_source: EdgeSource,
+    proteins: dict[int, ProteinInfo],
+    method: str,
+    min_weight: float,
+) -> Iterable[WeightedEdge]:
     if method == "RBH":
         _ensure_global_rbh_allowed(proteins)
-        edges = filter_rbh_from_file_iter(input_path, proteins)
-    elif method == "cutoff":
-        edges = deduplicate_undirected_edges(edge for edge in iter_initial_network(input_path) if edge.weight >= min_weight)
-    elif method == "GBR":
-        edges = filter_gbr_from_file_iter(input_path, proteins)
-    elif method == "GBR_MAD":
-        edges = filter_gbr_mad_from_file_iter(input_path, proteins)
-    else:
-        raise ValueError(f"Unsupported network_method: {method}")
-    return write_weighted_edge_stream(output_path, edges)
+        return _filter_rbh(edge_source, proteins)
+    if method == "cutoff":
+        return deduplicate_undirected_edges(edge for edge in edge_source() if edge.weight >= min_weight)
+    if method == "GBR":
+        return _filter_gbr(edge_source, proteins)
+    if method == "GBR_MAD":
+        return _filter_gbr_mad(edge_source, proteins)
+    raise ValueError(f"Unsupported network_method: {method}")
 
 
 def requires_job_based_rbh(proteins: dict[int, ProteinInfo]) -> bool:
@@ -165,202 +146,70 @@ def write_rbh_filter_from_alignment_jobs(
         return _merge_pair_rbh_outputs(output_path, pair_outputs)
 
 
-def filter_rbh(edges: list[EdgeRecord], proteins: dict[int, ProteinInfo]) -> list[WeightedEdge]:
+def _filter_rbh(edge_source: EdgeSource, proteins: dict[int, ProteinInfo]) -> Iterable[WeightedEdge]:
+    """Keep edges that are the mutual best hit between their two proteins' genomes.
+
+    Unlike the GBR filters below, same-genome edges are not skipped: the best hit is
+    tracked per (query, target genome) pair, so an in-genome edge simply competes within
+    its own genome bucket and can be retained as a within-genome reciprocal best hit.
+    """
     genome_by_protein = _genome_indexes_by_protein(proteins)
     best_weight: dict[int, float] = {}
     directed_hits: dict[int, BestHitTargets] = {}
 
-    for edge in edges:
+    for edge in edge_source():
         target_genome = genome_by_protein[edge.target]
         _record_best(edge.source, edge.target, target_genome, edge.weight, best_weight, directed_hits)
 
     retained_best: dict[int, WeightedEdge] = {}
-    for edge in edges:
-        source_genome = genome_by_protein[edge.source]
-        target_genome = genome_by_protein[edge.target]
-        forward = directed_hits.get(pack_directed_pair(edge.source, target_genome))
-        reverse = directed_hits.get(pack_directed_pair(edge.target, source_genome))
-        if (
-            _hit_contains(forward, edge.target)
-            and _hit_contains(reverse, edge.source)
-        ):
-            _record_undirected_best(edge, retained_best)
-    return list(retained_best.values())
-
-
-def filter_rbh_from_file(path: Path, proteins: dict[int, ProteinInfo]) -> list[WeightedEdge]:
-    return list(filter_rbh_from_file_iter(path, proteins))
-
-
-def filter_rbh_from_file_iter(path: Path, proteins: dict[int, ProteinInfo]) -> Iterable[WeightedEdge]:
-    genome_by_protein = _genome_indexes_by_protein(proteins)
-    best_weight: dict[int, float] = {}
-    directed_hits: dict[int, BestHitTargets] = {}
-
-    for edge in iter_initial_network(path):
-        target_genome = genome_by_protein[edge.target]
-        _record_best(edge.source, edge.target, target_genome, edge.weight, best_weight, directed_hits)
-
-    retained_best: dict[int, WeightedEdge] = {}
-    for edge in iter_initial_network(path):
-        source_genome = genome_by_protein[edge.source]
-        target_genome = genome_by_protein[edge.target]
-        forward = directed_hits.get(pack_directed_pair(edge.source, target_genome))
-        reverse = directed_hits.get(pack_directed_pair(edge.target, source_genome))
-        if (
-            _hit_contains(forward, edge.target)
-            and _hit_contains(reverse, edge.source)
-        ):
+    for edge in edge_source():
+        if _is_reciprocal_best(edge, genome_by_protein, directed_hits):
             _record_undirected_best(edge, retained_best)
     return retained_best.values()
 
 
-def filter_gbr(edges: list[EdgeRecord], proteins: dict[int, ProteinInfo]) -> list[WeightedEdge]:
+def _filter_gbr(edge_source: EdgeSource, proteins: dict[int, ProteinInfo]) -> Iterable[WeightedEdge]:
+    """Graph-based refinement: per query, keep every edge at least as strong as its weakest
+    reciprocal best hit; queries without any reciprocal best hit keep nothing."""
     genome_by_protein = _genome_indexes_by_protein(proteins)
     best_weight: dict[int, float] = {}
     directed_hits: dict[int, BestHitTargets] = {}
     best_outgoing: dict[int, float] = {}
 
-    for edge in edges:
-        if edge.source == edge.target:
-            continue
-        source_genome = genome_by_protein[edge.source]
+    for edge in _iter_cross_genome_edges(edge_source, genome_by_protein):
         target_genome = genome_by_protein[edge.target]
-        if source_genome == target_genome:
-            continue
         best_outgoing[edge.source] = max(best_outgoing.get(edge.source, 0.0), edge.weight)
         _record_best(edge.source, edge.target, target_genome, edge.weight, best_weight, directed_hits)
 
-    threshold_by_query: dict[int, float] = {}
-    for edge in edges:
-        if edge.source == edge.target:
-            continue
-        source_genome = genome_by_protein[edge.source]
-        target_genome = genome_by_protein[edge.target]
-        if source_genome == target_genome:
-            continue
-        forward = directed_hits.get(pack_directed_pair(edge.source, target_genome))
-        reverse = directed_hits.get(pack_directed_pair(edge.target, source_genome))
-        if (
-            _hit_contains(forward, edge.target)
-            and _hit_contains(reverse, edge.source)
-        ):
-            current = threshold_by_query.get(edge.source)
-            if current is None or edge.weight < current:
-                threshold_by_query[edge.source] = edge.weight
+    threshold_by_query = _reciprocal_best_thresholds(edge_source, genome_by_protein, directed_hits)
 
-    epsilon = 1e-12
     retained_best: dict[int, WeightedEdge] = {}
-    for edge in edges:
-        if edge.source == edge.target:
-            continue
-        source_genome = genome_by_protein[edge.source]
-        target_genome = genome_by_protein[edge.target]
-        if source_genome == target_genome:
-            continue
+    for edge in _iter_cross_genome_edges(edge_source, genome_by_protein):
         threshold = threshold_by_query.get(edge.source)
         if threshold is None:
-            threshold = best_outgoing.get(edge.source, 0.0) + epsilon
-        if edge.weight >= threshold:
-            _record_undirected_best(edge, retained_best)
-    return list(retained_best.values())
-
-
-def filter_gbr_from_file(path: Path, proteins: dict[int, ProteinInfo]) -> list[WeightedEdge]:
-    return list(filter_gbr_from_file_iter(path, proteins))
-
-
-def filter_gbr_from_file_iter(path: Path, proteins: dict[int, ProteinInfo]) -> Iterable[WeightedEdge]:
-    genome_by_protein = _genome_indexes_by_protein(proteins)
-    best_weight: dict[int, float] = {}
-    directed_hits: dict[int, BestHitTargets] = {}
-    best_outgoing: dict[int, float] = {}
-
-    for edge in iter_initial_network(path):
-        if edge.source == edge.target:
-            continue
-        source_genome = genome_by_protein[edge.source]
-        target_genome = genome_by_protein[edge.target]
-        if source_genome == target_genome:
-            continue
-        best_outgoing[edge.source] = max(best_outgoing.get(edge.source, 0.0), edge.weight)
-        _record_best(edge.source, edge.target, target_genome, edge.weight, best_weight, directed_hits)
-
-    threshold_by_query: dict[int, float] = {}
-    for edge in iter_initial_network(path):
-        if edge.source == edge.target:
-            continue
-        source_genome = genome_by_protein[edge.source]
-        target_genome = genome_by_protein[edge.target]
-        if source_genome == target_genome:
-            continue
-        forward = directed_hits.get(pack_directed_pair(edge.source, target_genome))
-        reverse = directed_hits.get(pack_directed_pair(edge.target, source_genome))
-        if (
-            _hit_contains(forward, edge.target)
-            and _hit_contains(reverse, edge.source)
-        ):
-            current = threshold_by_query.get(edge.source)
-            if current is None or edge.weight < current:
-                threshold_by_query[edge.source] = edge.weight
-
-    epsilon = 1e-12
-    retained_best: dict[int, WeightedEdge] = {}
-    for edge in iter_initial_network(path):
-        if edge.source == edge.target:
-            continue
-        source_genome = genome_by_protein[edge.source]
-        target_genome = genome_by_protein[edge.target]
-        if source_genome == target_genome:
-            continue
-        threshold = threshold_by_query.get(edge.source)
-        if threshold is None:
-            threshold = best_outgoing.get(edge.source, 0.0) + epsilon
+            # No reciprocal best hit for this query: put the bar just above its strongest
+            # outgoing edge so that nothing is retained.
+            threshold = best_outgoing.get(edge.source, 0.0) + GBR_NO_RBH_EPSILON
         if edge.weight >= threshold:
             _record_undirected_best(edge, retained_best)
     return retained_best.values()
 
 
-def filter_gbr_mad(edges: list[EdgeRecord], proteins: dict[int, ProteinInfo]) -> list[WeightedEdge]:
+def _filter_gbr_mad(edge_source: EdgeSource, proteins: dict[int, ProteinInfo]) -> Iterable[WeightedEdge]:
+    """GBR with a median/MAD fallback: queries without any reciprocal best hit fall back to a
+    robust lower bound on their own weight distribution instead of being dropped entirely."""
     genome_by_protein = _genome_indexes_by_protein(proteins)
     best_weight: dict[int, float] = {}
     directed_hits: dict[int, BestHitTargets] = {}
 
-    for edge in edges:
-        if edge.source == edge.target:
-            continue
-        source_genome = genome_by_protein[edge.source]
+    for edge in _iter_cross_genome_edges(edge_source, genome_by_protein):
         target_genome = genome_by_protein[edge.target]
-        if source_genome == target_genome:
-            continue
         _record_best(edge.source, edge.target, target_genome, edge.weight, best_weight, directed_hits)
 
-    threshold_by_query: dict[int, float] = {}
-    for edge in edges:
-        if edge.source == edge.target:
-            continue
-        source_genome = genome_by_protein[edge.source]
-        target_genome = genome_by_protein[edge.target]
-        if source_genome == target_genome:
-            continue
-        forward = directed_hits.get(pack_directed_pair(edge.source, target_genome))
-        reverse = directed_hits.get(pack_directed_pair(edge.target, source_genome))
-        if (
-            _hit_contains(forward, edge.target)
-            and _hit_contains(reverse, edge.source)
-        ):
-            current = threshold_by_query.get(edge.source)
-            if current is None or edge.weight < current:
-                threshold_by_query[edge.source] = edge.weight
+    threshold_by_query = _reciprocal_best_thresholds(edge_source, genome_by_protein, directed_hits)
 
     weights_by_query: dict[int, list[float]] = {}
-    for edge in edges:
-        if edge.source == edge.target:
-            continue
-        source_genome = genome_by_protein[edge.source]
-        target_genome = genome_by_protein[edge.target]
-        if source_genome == target_genome:
-            continue
+    for edge in _iter_cross_genome_edges(edge_source, genome_by_protein):
         if edge.source in threshold_by_query:
             continue
         weights_by_query.setdefault(edge.source, []).append(edge.weight)
@@ -370,87 +219,50 @@ def filter_gbr_mad(edges: list[EdgeRecord], proteins: dict[int, ProteinInfo]) ->
     }
 
     retained_best: dict[int, WeightedEdge] = {}
-    for edge in edges:
-        if edge.source == edge.target:
-            continue
-        source_genome = genome_by_protein[edge.source]
-        target_genome = genome_by_protein[edge.target]
-        if source_genome == target_genome:
-            continue
-        threshold = threshold_by_query.get(edge.source)
-        if threshold is None:
-            threshold = mad_threshold_by_query.get(edge.source, 0.0)
-        if edge.weight >= threshold:
-            _record_undirected_best(edge, retained_best)
-    return list(retained_best.values())
-
-
-def filter_gbr_mad_from_file(path: Path, proteins: dict[int, ProteinInfo]) -> list[WeightedEdge]:
-    return list(filter_gbr_mad_from_file_iter(path, proteins))
-
-
-def filter_gbr_mad_from_file_iter(path: Path, proteins: dict[int, ProteinInfo]) -> Iterable[WeightedEdge]:
-    genome_by_protein = _genome_indexes_by_protein(proteins)
-    best_weight: dict[int, float] = {}
-    directed_hits: dict[int, BestHitTargets] = {}
-
-    for edge in iter_initial_network(path):
-        if edge.source == edge.target:
-            continue
-        source_genome = genome_by_protein[edge.source]
-        target_genome = genome_by_protein[edge.target]
-        if source_genome == target_genome:
-            continue
-        _record_best(edge.source, edge.target, target_genome, edge.weight, best_weight, directed_hits)
-
-    threshold_by_query: dict[int, float] = {}
-    for edge in iter_initial_network(path):
-        if edge.source == edge.target:
-            continue
-        source_genome = genome_by_protein[edge.source]
-        target_genome = genome_by_protein[edge.target]
-        if source_genome == target_genome:
-            continue
-        forward = directed_hits.get(pack_directed_pair(edge.source, target_genome))
-        reverse = directed_hits.get(pack_directed_pair(edge.target, source_genome))
-        if (
-            _hit_contains(forward, edge.target)
-            and _hit_contains(reverse, edge.source)
-        ):
-            current = threshold_by_query.get(edge.source)
-            if current is None or edge.weight < current:
-                threshold_by_query[edge.source] = edge.weight
-
-    weights_by_query: dict[int, list[float]] = {}
-    for edge in iter_initial_network(path):
-        if edge.source == edge.target:
-            continue
-        source_genome = genome_by_protein[edge.source]
-        target_genome = genome_by_protein[edge.target]
-        if source_genome == target_genome:
-            continue
-        if edge.source in threshold_by_query:
-            continue
-        weights_by_query.setdefault(edge.source, []).append(edge.weight)
-
-    mad_threshold_by_query = {
-        source: _robust_mad_threshold(weights) for source, weights in weights_by_query.items()
-    }
-
-    retained_best: dict[int, WeightedEdge] = {}
-    for edge in iter_initial_network(path):
-        if edge.source == edge.target:
-            continue
-        source_genome = genome_by_protein[edge.source]
-        target_genome = genome_by_protein[edge.target]
-        if source_genome == target_genome:
-            continue
+    for edge in _iter_cross_genome_edges(edge_source, genome_by_protein):
         threshold = threshold_by_query.get(edge.source)
         if threshold is None:
             threshold = mad_threshold_by_query.get(edge.source, 0.0)
         if edge.weight >= threshold:
             _record_undirected_best(edge, retained_best)
     return retained_best.values()
+
+
+def _iter_cross_genome_edges(
+    edge_source: EdgeSource,
+    genome_by_protein: GenomeIndexLookup,
+) -> Iterable[EdgeRecord]:
+    for edge in edge_source():
+        if edge.source == edge.target:
+            continue
+        if genome_by_protein[edge.source] == genome_by_protein[edge.target]:
+            continue
+        yield edge
+
+
+def _is_reciprocal_best(
+    edge: EdgeRecord,
+    genome_by_protein: GenomeIndexLookup,
+    directed_hits: dict[int, BestHitTargets],
+) -> bool:
+    forward = directed_hits.get(pack_directed_pair(edge.source, genome_by_protein[edge.target]))
+    reverse = directed_hits.get(pack_directed_pair(edge.target, genome_by_protein[edge.source]))
+    return _hit_contains(forward, edge.target) and _hit_contains(reverse, edge.source)
+
+
+def _reciprocal_best_thresholds(
+    edge_source: EdgeSource,
+    genome_by_protein: GenomeIndexLookup,
+    directed_hits: dict[int, BestHitTargets],
+) -> dict[int, float]:
+    thresholds: dict[int, float] = {}
+    for edge in _iter_cross_genome_edges(edge_source, genome_by_protein):
+        if not _is_reciprocal_best(edge, genome_by_protein, directed_hits):
+            continue
+        current = thresholds.get(edge.source)
+        if current is None or edge.weight < current:
+            thresholds[edge.source] = edge.weight
+    return thresholds
 
 
 def _median(sorted_values: list[float]) -> float:
@@ -505,7 +317,10 @@ def _write_one_rbh_pair(
     reverse_path = alignments_dir / reverse_job_id / "hits.tsv"
     count = 0
     with output_path.open("w", encoding="utf-8", newline="") as handle:
-        if forward_path.exists() and reverse_path.exists():
+        if not forward_path.exists() or not reverse_path.exists():
+            missing = [str(path) for path in (forward_path, reverse_path) if not path.exists()]
+            log(f"WARNING: skipping RBH for genome pair {forward_job_id}/{reverse_job_id}; missing {', '.join(missing)}")
+        else:
             forward_hits = _best_hits_by_query(forward_path)
             reverse_hits = _best_hits_by_query(reverse_path)
             retained_best: dict[int, WeightedEdge] = {}

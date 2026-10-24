@@ -56,19 +56,6 @@ def parse_fasta(path: Path) -> list[tuple[str, str]]:
     return records
 
 
-def split_protein_id(protein_id: str) -> tuple[str, str]:
-    if "|" not in protein_id:
-        raise FastaFormatError(
-            f"Protein ID '{protein_id}' must use 'genome_id|local_protein_id'."
-        )
-    genome_id, local_protein_id = protein_id.split("|", 1)
-    if not genome_id or not local_protein_id:
-        raise FastaFormatError(
-            f"Protein ID '{protein_id}' must include both genome and local protein IDs."
-        )
-    return genome_id, local_protein_id
-
-
 def infer_genome_and_protein_ids(fasta_path: Path, raw_ids: list[str]) -> tuple[str, list[tuple[str, str]]]:
     split_ids = [_split_optional(raw_id) for raw_id in raw_ids]
     prefixes = {prefix for prefix, _local in split_ids if prefix}

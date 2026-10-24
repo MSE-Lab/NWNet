@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-from pathlib import Path
 
 from nwnet import __version__
 from nwnet.alignment import BackendUnavailableError
@@ -98,7 +97,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             set_a = load_cluster_set(params.input_a, name=params.name_a, file_format=params.format_a)
             set_b = load_cluster_set(params.input_b, name=params.name_b, file_format=params.format_b)
-        except Exception as exc:
+        except (OSError, ValueError) as exc:
             print(f"ERROR loading orthogroup files: {exc}")
             return 1
 
@@ -137,7 +136,7 @@ def main(argv: list[str] | None = None) -> int:
                 genome_map_path=params.genome_map,
                 genome_delimiter=params.genome_delimiter,
             )
-        except Exception as exc:
+        except (OSError, ValueError) as exc:
             print(f"ERROR loading orthogroup file: {exc}")
             return 1
 
@@ -194,7 +193,7 @@ def main(argv: list[str] | None = None) -> int:
                 genome_map_path=params.genome_map,
                 genome_delimiter=params.genome_delimiter,
             )
-        except Exception as exc:
+        except (OSError, ValueError) as exc:
             print(f"ERROR loading orthogroup file: {exc}")
             return 1
         log(f"Loaded {len(data.genomes)} genomes from {params.input}")

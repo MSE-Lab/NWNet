@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Iterable, Sequence
+from typing import Sequence
 
 from nwnet.alignment import SearchBackend
 from nwnet.alignment.hits import (
@@ -40,14 +40,6 @@ def scan_connected_proteins_from_hits(
         for hit in iter_hits(hits_file):
             connected.add(hit.query_protein_index)
             connected.add(hit.subject_protein_index)
-    return connected
-
-
-def scan_connected_proteins_from_hit_list(hits: Iterable[AlignmentHit]) -> set[int]:
-    connected: set[int] = set()
-    for hit in hits:
-        connected.add(hit.query_protein_index)
-        connected.add(hit.subject_protein_index)
     return connected
 
 

@@ -19,13 +19,12 @@ from .graph_io import (
     MclEdge,
     read_clusters,
     read_mcl_abc,
-    read_optimized_network,
     stream_optimized_network_to_abc,
     iter_optimized_network,
     write_clusters,
 )
 from .jobs import AdaptiveMclJob, is_job_complete, write_done_status, write_failed_status
-from .louvain import component_edge_lists, connected_components, density, require_igraph
+from .louvain import density, require_igraph
 from .mcl_runner import run_mcl_from_abc
 from .refinement import MergeRecord, refine_subclusters, write_merge_records
 
@@ -593,30 +592,6 @@ def write_metrics(
 
 def job_dir(jobs_dir: Path, cc_id: int) -> Path:
     return jobs_dir / f"cc_{cc_id:05d}"
-
-
-def build_adaptive_job(
-    parameters: MclParameters,
-    decision: CcMclDecision,
-    cc_edges: list[MclEdge],
-) -> AdaptiveMclJob:
-    return AdaptiveMclJob(
-        cc_id=decision.cc_id,
-        node_signature=decision.node_signature,
-        edge_signature=edge_signature(cc_edges),
-        parameters={
-            "mcl_executable": parameters.mcl_executable,
-            "inflation": decision.inflation,
-            "mcl_action": decision.mcl_action,
-            "min_cc_size_for_adaptive_mcl": parameters.min_cc_size_for_adaptive_mcl,
-            "modularity_threshold": parameters.modularity_threshold,
-            "inflation_min": parameters.inflation_min,
-            "inflation_max": parameters.inflation_max,
-            "genome_coverage_threshold": parameters.genome_coverage_threshold,
-            "single_copy_threshold": parameters.single_copy_threshold,
-            "copy_number_threshold": parameters.copy_number_threshold,
-        },
-    )
 
 
 def build_adaptive_job_from_signature(

@@ -42,11 +42,6 @@ def pack_directed_pair(source: int, target: int) -> int:
     return (source << 32) | target
 
 
-def pack_undirected_pair(source: int, target: int) -> int:
-    source, target = normalize_edge(source, target)
-    return pack_directed_pair(source, target)
-
-
 def read_proteins(path: Path) -> dict[int, ProteinInfo]:
     proteins: dict[int, ProteinInfo] = {}
     with path.open("r", encoding="utf-8") as handle:
@@ -69,10 +64,6 @@ def read_proteins(path: Path) -> dict[int, ProteinInfo]:
             )
             proteins[protein.protein_index] = protein
     return proteins
-
-
-def read_initial_network(path: Path) -> list[EdgeRecord]:
-    return list(iter_initial_network(path))
 
 
 def read_weighted_network(path: Path) -> list[WeightedEdge]:
@@ -122,15 +113,6 @@ def iter_weighted_network(path: Path) -> Iterator[WeightedEdge]:
             )
 
 
-def write_weighted_network(path: Path, edges: list[WeightedEdge]) -> None:
-    edges.sort(key=lambda edge: (edge.source, edge.target, -edge.weight))
-    write_tsv(
-        path,
-        ["source_protein_index", "target_protein_index", "weight"],
-        ([edge.source, edge.target, f"{edge.weight:.6g}"] for edge in edges),
-    )
-
-
 def write_weighted_edge_stream(path: Path, edges: Iterable[WeightedEdge]) -> int:
     path.parent.mkdir(parents=True, exist_ok=True)
     count = 0
@@ -169,10 +151,6 @@ def write_edge_details(path: Path, edges: list[EdgeRecord]) -> None:
             for edge in edges
         ),
     )
-
-
-def sorted_edges(edges: list[WeightedEdge]) -> list[WeightedEdge]:
-    return sorted(edges, key=lambda edge: (edge.source, edge.target, -edge.weight))
 
 
 def _optional_float(fields: list[str], index: dict[str, int], field: str, default: float = 0.0) -> float:
