@@ -704,7 +704,32 @@ def compare_parameters_from_args(args: argparse.Namespace) -> CompareParameters:
     )
 
 
+def _validate_run_parameters(args: argparse.Namespace) -> None:
+    """Validate numeric ranges for the run command's parameters."""
+    if not (0.0 <= args.min_identity <= 100.0):
+        raise ValueError(f"--min-identity must be between 0 and 100; got {args.min_identity}.")
+    if not (0.0 <= args.min_coverage <= 1.0):
+        raise ValueError(f"--min-coverage must be between 0 and 1; got {args.min_coverage}.")
+    if not (0.0 <= args.p <= 1.0):
+        raise ValueError(f"--p must be between 0 and 1; got {args.p}.")
+    if args.max_evalue <= 0.0:
+        raise ValueError(f"--max-evalue must be positive; got {args.max_evalue}.")
+    if args.inflation < 1.0:
+        raise ValueError(f"--inflation must be at least 1.0; got {args.inflation}.")
+    if args.inflation_min < 1.0:
+        raise ValueError(f"--inflation-min must be at least 1.0; got {args.inflation_min}.")
+    if args.inflation_max < args.inflation_min:
+        raise ValueError(
+            f"--inflation-max ({args.inflation_max}) must be >= --inflation-min ({args.inflation_min})."
+        )
+    if not (0.0 <= args.softcore_min_identity <= 100.0):
+        raise ValueError(f"--softcore-min-identity must be between 0 and 100; got {args.softcore_min_identity}.")
+    if not (0.0 <= args.softcore_min_coverage <= 1.0):
+        raise ValueError(f"--softcore-min-coverage must be between 0 and 1; got {args.softcore_min_coverage}.")
+
+
 def pipeline_parameters_from_args(args: argparse.Namespace) -> PipelineParameters:
+    _validate_run_parameters(args)
     return PipelineParameters(
         input_dir=args.input_dir,
         output_dir=args.output_dir,
