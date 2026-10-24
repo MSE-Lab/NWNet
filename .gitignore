@@ -20,5 +20,5 @@ manuscript/
 docs/reports/
 docs/superpowers/
 
-# NWNet test outputs (transient, large)
-cmd_test/out_*/
+# NWNet local test directory (not for release)
+cmd_test/
