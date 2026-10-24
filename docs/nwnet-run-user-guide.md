@@ -651,14 +651,20 @@ ceil(sqrt(CC_size))
 and limited to:
 
 ```text
-1 to --max-representatives
+--min-representatives to --max-representatives
 ```
 
 Default:
 
 ```text
+--min-representatives 1
 --max-representatives 5
 ```
+
+Raising `--min-representatives` forces small CCs to contribute more than the
+`ceil(sqrt(CC_size))` representatives they would otherwise get; the count is still capped by
+the CC size and by `--max-representatives`, which must not be smaller than
+`--min-representatives`.
 
 Selection rules:
 
@@ -1239,8 +1245,6 @@ Notes:
 --input-dir      input FASTA directory
 --output-dir     output directory
 --force          force re-running completed tasks, and allow an existing final-result directory
---keep-intermediates
-                 compatibility parameter for older commands; the current version keeps intermediate files by default
 --clean-intermediates
                  after successful completion, delete intermediates/, keeping only Orthogroups/ and nwnet.log
 ```
@@ -1275,6 +1279,7 @@ Notes:
 --network-method                         RBH / cutoff / GBR / GBR_MAD, default RBH
 --min-weight                             threshold for the cutoff method, default 0.2
 --min-cc-size-for-representatives        default 5
+--min-representatives                    default 1
 --max-representatives                    default 5
 --skip-largest-meta-components           default 3
 --max-meta-component-protein-count       default 5000

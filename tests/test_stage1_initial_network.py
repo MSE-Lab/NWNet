@@ -10,7 +10,11 @@ from nwnet.alignment.hits import compute_coverage, compute_weight, parse_backend
 from nwnet.initial_network.fasta import build_records, discover_fasta_files
 from nwnet.initial_network import InitialNetworkParameters, run_pipeline
 from nwnet.initial_network.jobs import is_job_complete
-from nwnet.parameters import PipelineParameters, pipeline_parameters_from_args
+from nwnet.parameters import (
+    PipelineParameters,
+    network_optimization_parameters,
+    pipeline_parameters_from_args,
+)
 from nwnet.pipeline import ExistingResultsError, run_pipeline as run_full_pipeline
 from nwnet.preflight import check_preflight
 from nwnet.core.scheduler import choose_thread_layout
@@ -247,6 +251,46 @@ class Stage1Tests(unittest.TestCase):
         )
         parameters = pipeline_parameters_from_args(args)
         self.assertIsNone(parameters.rbh_parallel_jobs)
+
+    def test_cli_run_accepts_min_representatives(self) -> None:
+        parser = build_parser()
+        args = parser.parse_args(
+            [
+                "run",
+                "--input-dir",
+                "input",
+                "--output-dir",
+                "output",
+                "--min-representatives",
+                "3",
+            ]
+        )
+        parameters = pipeline_parameters_from_args(args)
+        self.assertEqual(parameters.min_representatives, 3)
+        self.assertEqual(network_optimization_parameters(parameters).min_representatives, 3)
+
+    def test_cli_run_defaults_min_representatives_to_one(self) -> None:
+        parser = build_parser()
+        args = parser.parse_args(["run", "--input-dir", "input", "--output-dir", "output"])
+        parameters = pipeline_parameters_from_args(args)
+        self.assertEqual(parameters.min_representatives, 1)
+
+    def test_cli_run_rejects_invalid_representative_bounds(self) -> None:
+        parser = build_parser()
+        base = ["run", "--input-dir", "input", "--output-dir", "output"]
+        with self.assertRaises(ValueError):
+            pipeline_parameters_from_args(parser.parse_args(base + ["--min-representatives", "0"]))
+        with self.assertRaises(ValueError):
+            pipeline_parameters_from_args(
+                parser.parse_args(base + ["--min-representatives", "4", "--max-representatives", "3"])
+            )
+
+    def test_cli_run_no_longer_accepts_keep_intermediates(self) -> None:
+        parser = build_parser()
+        with self.assertRaises(SystemExit):
+            parser.parse_args(
+                ["run", "--input-dir", "input", "--output-dir", "output", "--keep-intermediates"]
+            )
 
     def test_preflight_checks_mcl_for_adaptive_mode(self) -> None:
         fake_backend = FakeBackend()

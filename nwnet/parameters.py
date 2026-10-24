@@ -202,7 +202,6 @@ class PipelineParameters:
     softcore_min_identity: float = 20.0
     softcore_min_coverage: float = 0.5
     softcore_max_evalue: float = 1e-5
-    keep_intermediates: bool = True
     clean_intermediates: bool = False
 
 
@@ -264,6 +263,7 @@ def add_pipeline_arguments(subparsers: argparse._SubParsersAction[argparse.Argum
     )
     run.add_argument("--min-weight", default=0.2, type=float, help="Minimum weight for cutoff filtering. Default: 0.2.")
     run.add_argument("--min-cc-size-for-representatives", default=5, type=int, help="CCs smaller than this do not select representatives. Default: 5.")
+    run.add_argument("--min-representatives", default=1, type=int, help="Minimum representatives selected from one CC. Default: 1.")
     run.add_argument("--max-representatives", default=5, type=int, help="Maximum representatives selected from one CC. Default: 5.")
     run.add_argument("--skip-largest-meta-components", default=3, type=int, help="Skip this many largest meta-components before cross-CC all-to-all. Default: 3.")
     run.add_argument("--max-meta-component-protein-count", default=5000, type=int, help="Skip cross-CC all-to-all for meta-components larger than this. Default: 5000.")
@@ -334,11 +334,6 @@ def add_pipeline_arguments(subparsers: argparse._SubParsersAction[argparse.Argum
         default=1e-5,
         type=float,
         help="Maximum e-value for SoftCore rescue hits. Default: 1e-5.",
-    )
-    run.add_argument(
-        "--keep-intermediates",
-        action="store_true",
-        help="Deprecated compatibility flag; intermediate files are kept by default under <output-dir>/intermediates.",
     )
     run.add_argument(
         "--clean-intermediates",
@@ -727,6 +722,13 @@ def _validate_run_parameters(args: argparse.Namespace) -> None:
         raise ValueError(f"--softcore-min-identity must be between 0 and 100; got {args.softcore_min_identity}.")
     if not (0.0 <= args.softcore_min_coverage <= 1.0):
         raise ValueError(f"--softcore-min-coverage must be between 0 and 1; got {args.softcore_min_coverage}.")
+    if args.min_representatives < 1:
+        raise ValueError(f"--min-representatives must be at least 1; got {args.min_representatives}.")
+    if args.max_representatives < args.min_representatives:
+        raise ValueError(
+            f"--max-representatives ({args.max_representatives}) must be >= "
+            f"--min-representatives ({args.min_representatives})."
+        )
 
 
 def pipeline_parameters_from_args(args: argparse.Namespace) -> PipelineParameters:
@@ -750,6 +752,7 @@ def pipeline_parameters_from_args(args: argparse.Namespace) -> PipelineParameter
         rbh_parallel_jobs=max(1, args.rbh_parallel_jobs) if args.rbh_parallel_jobs is not None else None,
         min_weight=args.min_weight,
         min_cc_size_for_representatives=args.min_cc_size_for_representatives,
+        min_representatives=args.min_representatives,
         max_representatives=args.max_representatives,
         skip_largest_meta_components=args.skip_largest_meta_components,
         max_meta_component_protein_count=args.max_meta_component_protein_count,
@@ -774,7 +777,6 @@ def pipeline_parameters_from_args(args: argparse.Namespace) -> PipelineParameter
         softcore_min_identity=args.softcore_min_identity,
         softcore_min_coverage=args.softcore_min_coverage,
         softcore_max_evalue=args.softcore_max_evalue,
-        keep_intermediates=True,
         clean_intermediates=args.clean_intermediates,
     )
 
