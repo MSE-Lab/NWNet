@@ -69,6 +69,7 @@ class MclParameters:
     post_mcl_min_connectivity: float = 0.5
     post_mcl_min_genome_jaccard: float = 0.8
     threads: int = 1
+    seed: int = 42
     force: bool = False
 
 
@@ -229,7 +230,7 @@ def add_pipeline_arguments(subparsers: argparse._SubParsersAction[argparse.Argum
     run.add_argument("--threads", default=1, type=int, help="Total thread budget shared by pipeline stages. Default: 1.")
     run.add_argument("--k", default=None, type=int, help="Small-world neighborhood size. Default: n/4; odd values are adjusted when possible.")
     run.add_argument("--p", default=0.2, type=float, help="Newman-Watts-Strogatz random long-range edge probability. Default: 0.2.")
-    run.add_argument("--seed", default=42, type=int, help="Random seed for small-world genome graph construction. Default: 42.")
+    run.add_argument("--seed", default=42, type=int, help="Random seed for small-world genome graph construction and Louvain community detection. Default: 42.")
     run.add_argument("--min-identity", default=20.0, type=float, help="Minimum percent identity retained as a hit. Default: 20.0.")
     run.add_argument("--min-coverage", default=0.5, type=float, help="Minimum coverage retained as a hit. Default: 0.5.")
     run.add_argument("--max-evalue", default=1e-5, type=float, help="Maximum e-value retained as a hit. Default: 1e-5.")
@@ -815,6 +816,7 @@ def mcl_parameters(parameters: PipelineParameters) -> MclParameters:
         post_mcl_min_connectivity=parameters.post_mcl_min_connectivity,
         post_mcl_min_genome_jaccard=parameters.post_mcl_min_genome_jaccard,
         threads=parameters.threads,
+        seed=parameters.seed,
         force=parameters.force,
     )
 

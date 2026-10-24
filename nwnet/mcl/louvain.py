@@ -1,9 +1,18 @@
 from __future__ import annotations
 
+import hashlib
 import importlib
+import random
+import threading
 from collections import deque
 
 from .graph_io import MclEdge
+
+DEFAULT_SEED = 42
+
+# igraph exposes a single process-wide random number generator, so concurrent
+# Louvain calls must not reseed it at the same time.
+_IGRAPH_RNG_LOCK = threading.Lock()
 
 
 class IgraphUnavailableError(RuntimeError):
@@ -15,6 +24,17 @@ def require_igraph():
         return importlib.import_module("igraph")
     except ModuleNotFoundError as exc:
         raise IgraphUnavailableError("Python package 'igraph' is required for Louvain modularity analysis.") from exc
+
+
+def derive_seed(seed: int, nodes: set[int]) -> int:
+    """Derive a component-specific seed from the global seed.
+
+    Connected components are analysed in parallel, so each one needs its own
+    seed to keep the outcome independent of the scheduling order while staying
+    reproducible across runs that use the same --seed.
+    """
+    digest = hashlib.sha256(f"{seed}:{len(nodes)}:{min(nodes)}:{max(nodes)}".encode("utf-8"))
+    return int.from_bytes(digest.digest()[:8], "big")
 
 
 def build_adjacency(edges: list[MclEdge]) -> dict[int, dict[int, float]]:
@@ -69,14 +89,20 @@ def density(node_count: int, edge_count: int) -> float:
     return (2.0 * edge_count) / (node_count * (node_count - 1))
 
 
-def louvain_communities(edges: list[MclEdge], nodes: set[int]) -> list[set[int]]:
+def louvain_communities(edges: list[MclEdge], nodes: set[int], seed: int = DEFAULT_SEED) -> list[set[int]]:
     if not nodes:
         return []
     graph, ordered_nodes = _build_igraph(edges, nodes)
     if graph.ecount() == 0:
         return [{node} for node in sorted(nodes)]
     weights = graph.es["weight"]
-    clustering = graph.community_multilevel(weights=weights)
+    igraph = require_igraph()
+    with _IGRAPH_RNG_LOCK:
+        igraph.set_random_number_generator(random.Random(derive_seed(seed, nodes)))
+        try:
+            clustering = graph.community_multilevel(weights=weights)
+        finally:
+            igraph.set_random_number_generator(random)
     communities = [{ordered_nodes[index] for index in cluster} for cluster in clustering]
     communities.sort(key=lambda item: min(item))
     return communities

@@ -78,7 +78,11 @@ def mcl_parameters_from_json(data: dict[str, object]) -> MclParameters:
         genome_coverage_threshold=float(data.get("genome_coverage_threshold", 0.9)),
         single_copy_threshold=float(data.get("single_copy_threshold", 0.9)),
         copy_number_threshold=float(data.get("copy_number_threshold", 2.0)),
+        post_mcl_refinement=bool(data.get("post_mcl_refinement", True)),
+        post_mcl_min_connectivity=float(data.get("post_mcl_min_connectivity", 0.5)),
+        post_mcl_min_genome_jaccard=float(data.get("post_mcl_min_genome_jaccard", 0.8)),
         threads=int(data.get("threads", 1)),
+        seed=int(data.get("seed", 42)),
         force=bool(data.get("force", False)),
     )
 

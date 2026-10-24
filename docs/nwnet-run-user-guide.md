@@ -347,7 +347,7 @@ Parameters:
 ```text
 --k       default n/4; if not even, k+1 is adjusted to even where feasible
 --p       default 0.2
---seed    default 42
+--seed    default 42; seeds both the small-world graph and Louvain community detection
 ```
 
 Output:
@@ -1108,7 +1108,7 @@ Only protein pairs from different genomes are output; paralog pairs within the s
 ```text
 --k              default n/4; odd values are adjusted to even where possible
 --p              default 0.2
---seed           default 42
+--seed           default 42; seeds both the small-world graph and Louvain community detection
 ```
 
 ### 11.4 Network Optimization Parameters

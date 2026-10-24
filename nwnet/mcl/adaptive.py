@@ -7,7 +7,7 @@ from typing import Sequence
 from nwnet.core.signatures import node_signature
 
 from .graph_io import MclEdge
-from .louvain import density, louvain_communities, modularity
+from .louvain import DEFAULT_SEED, density, louvain_communities, modularity
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,6 +87,7 @@ def decide_cc_action(
     genome_coverage_threshold: float = 0.9,
     single_copy_threshold: float = 0.9,
     copy_number_threshold: float = 2.0,
+    seed: int = DEFAULT_SEED,
 ) -> CcMclDecision:
     graph_density = density(len(nodes), len(edges))
     coverage_fraction, single_copy_fraction, copy_number_ratio = genome_coverage_metrics(
@@ -130,7 +131,7 @@ def decide_cc_action(
             copy_number_ratio=copy_number_ratio,
         )
 
-    communities = louvain_communities(edges, nodes)
+    communities = louvain_communities(edges, nodes, seed=seed)
     q_value = modularity(edges, communities)
     if q_value < modularity_threshold:
         return CcMclDecision(

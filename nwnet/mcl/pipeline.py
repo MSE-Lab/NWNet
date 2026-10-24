@@ -469,6 +469,7 @@ def decide_large_cc_action(
         genome_coverage_threshold=parameters.genome_coverage_threshold,
         single_copy_threshold=parameters.single_copy_threshold,
         copy_number_threshold=parameters.copy_number_threshold,
+        seed=parameters.seed,
     )
 
 

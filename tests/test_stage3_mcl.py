@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import random
 import tempfile
 import sys
 import types
@@ -10,7 +11,7 @@ from unittest.mock import patch
 from nwnet.core.io_utils import write_json
 from nwnet.mcl.adaptive import adaptive_inflation, decide_cc_action, genome_coverage_metrics
 from nwnet.mcl.graph_io import MclEdge, read_clusters
-from nwnet.mcl.louvain import density, louvain_communities, modularity
+from nwnet.mcl.louvain import derive_seed, density, louvain_communities, modularity
 from nwnet.mcl.mcl_runner import run_mcl
 from nwnet.mcl.pipeline import run_pipeline
 from nwnet.parameters import MclParameters
@@ -42,6 +43,55 @@ class Stage3Tests(unittest.TestCase):
             communities = louvain_communities(edges, {0, 1, 2, 3, 4, 5})
             q_value = modularity(edges, communities)
         self.assertGreater(q_value, 0.3)
+
+    def test_louvain_seeds_the_igraph_random_generator(self) -> None:
+        # python-igraph keeps a process-wide RNG; it must be seeded from --seed so
+        # that adaptive MCL results are reproducible across runs.
+        edges = [
+            MclEdge(0, 1, 1.0),
+            MclEdge(1, 2, 1.0),
+            MclEdge(0, 2, 1.0),
+            MclEdge(3, 4, 1.0),
+            MclEdge(4, 5, 1.0),
+            MclEdge(3, 5, 1.0),
+            MclEdge(2, 3, 0.1),
+        ]
+        nodes = {0, 1, 2, 3, 4, 5}
+        generators: list[object] = []
+        with fake_igraph(generators):
+            louvain_communities(edges, nodes, seed=7)
+        self.assertEqual(len(generators), 2)
+        self.assertIsInstance(generators[0], random.Random)
+        self.assertIs(generators[1], random)
+        expected = random.Random(derive_seed(7, nodes))
+        self.assertEqual(generators[0].random(), expected.random())
+
+    def test_derive_seed_depends_on_seed_and_component(self) -> None:
+        self.assertEqual(derive_seed(7, {0, 1, 2}), derive_seed(7, {0, 1, 2}))
+        self.assertNotEqual(derive_seed(7, {0, 1, 2}), derive_seed(8, {0, 1, 2}))
+        self.assertNotEqual(derive_seed(7, {0, 1, 2}), derive_seed(7, {0, 1, 3}))
+
+    def test_decide_cc_action_forwards_seed_to_louvain(self) -> None:
+        captured: dict[str, object] = {}
+
+        def fake_louvain(edges, nodes, seed=42):
+            captured["seed"] = seed
+            return [set(nodes)]
+
+        with patch("nwnet.mcl.adaptive.louvain_communities", side_effect=fake_louvain):
+            with patch("nwnet.mcl.adaptive.modularity", return_value=0.0):
+                decide_cc_action(
+                    cc_id=0,
+                    nodes=set(range(12)),
+                    edges=[MclEdge(i, i + 1, 1.0) for i in range(11)],
+                    min_cc_size=10,
+                    modularity_threshold=0.3,
+                    default_inflation=1.2,
+                    inflation_min=1.2,
+                    inflation_max=2.4,
+                    seed=123,
+                )
+        self.assertEqual(captured["seed"], 123)
 
     def test_decision_skips_small_cc(self) -> None:
         decision = decide_cc_action(
@@ -387,6 +437,13 @@ class FakeGraph:
         return 0.42 if len(set(membership)) > 1 else 0.0
 
 
-def fake_igraph():
-    module = types.SimpleNamespace(Graph=FakeGraph)
+def fake_igraph(seeds_seen: list[object] | None = None):
+    def set_random_number_generator(generator: object) -> None:
+        if seeds_seen is not None:
+            seeds_seen.append(generator)
+
+    module = types.SimpleNamespace(
+        Graph=FakeGraph,
+        set_random_number_generator=set_random_number_generator,
+    )
     return patch.dict(sys.modules, {"igraph": module})
