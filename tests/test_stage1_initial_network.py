@@ -6,12 +6,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 from nwnet.cli import build_parser
-from nwnet.alignment import DEFAULT_MAX_TARGET_SEQS, get_backend
+from nwnet.alignment import DEFAULT_MAX_TARGET_SEQS, SearchBackend, get_backend
 from nwnet.alignment.hits import HitFormatError, compute_coverage, compute_weight, iter_hits, parse_backend_hits
 from nwnet.initial_network.fasta import build_records, discover_fasta_files
 from nwnet.initial_network import InitialNetworkParameters, run_pipeline
-from nwnet.initial_network.jobs import is_job_complete
-from nwnet.initial_network.pipeline import make_alignment_parameters
+from nwnet.initial_network.jobs import ComparisonJob, is_job_complete
+from nwnet.initial_network.pipeline import make_alignment_parameters, prepare_subject_databases
 from nwnet.parameters import (
     PipelineParameters,
     initial_parameters,
@@ -25,7 +25,7 @@ from nwnet.core.scheduler import choose_thread_layout
 from nwnet.initial_network.small_world import build_newman_watts_strogatz, normalize_k
 
 
-class FakeBackend:
+class FakeBackend(SearchBackend):
     name = "diamond"
 
     def __init__(self) -> None:
@@ -269,6 +269,54 @@ class Stage1Tests(unittest.TestCase):
             with self.assertRaises(HitFormatError) as caught:
                 list(iter_hits(path))
             self.assertIn("truncated", str(caught.exception))
+
+    def test_backend_capability_flags(self) -> None:
+        self.assertTrue(get_backend("diamond").supports_prebuilt_databases)
+        blastp = get_backend("blastp")
+        self.assertFalse(blastp.supports_prebuilt_databases)
+        for call in (
+            lambda: blastp.make_database(Path("s.faa"), Path("db")),
+            lambda: blastp.database_path(Path("db")),
+            lambda: blastp.search_database(Path("q.faa"), Path("db"), Path("h.tsv"), 1, 1e-5),
+            lambda: blastp.search_prebuilt(Path("q.faa"), Path("s.faa"), Path("db"), Path("h.tsv"), 1, 1e-5),
+        ):
+            with self.assertRaises(NotImplementedError):
+                call()
+
+    def test_get_backend_rejects_the_removed_mmseqs_backend(self) -> None:
+        for name in ("mmseqs", "mmseqs2"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                get_backend(name)
+
+    def test_prepare_subject_databases_dispatches_on_capability(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            input_dir = root / "input"
+            input_dir.mkdir()
+            _write_fasta(input_dir / "g1.faa", ">G1|a\nMMMMMMMMMM\n")
+            _write_fasta(input_dir / "g2.faa", ">G2|b\nMMMMMMMMMM\n")
+            genomes, _ = build_records(discover_fasta_files(input_dir))
+            jobs = [ComparisonJob(source=genomes[0], target=genomes[1])]
+            parameters = InitialNetworkParameters(input_dir=input_dir, output_dir=root / "out")
+
+            self.assertEqual(prepare_subject_databases(parameters, FakeBackend(), jobs), {})
+
+            class CapableFakeBackend(FakeBackend):
+                name = "fakedb"
+                supports_prebuilt_databases = True
+
+                def __init__(self) -> None:
+                    super().__init__()
+                    self.built: list[Path] = []
+
+                def make_database(self, subject_fasta: Path, db_prefix: Path) -> None:
+                    self.built.append(db_prefix)
+
+            backend = CapableFakeBackend()
+            cache = prepare_subject_databases(parameters, backend, jobs)
+            self.assertEqual(list(cache), [genomes[1].genome_index])
+            self.assertEqual(backend.built, list(cache.values()))
+            self.assertEqual(cache[genomes[1].genome_index].parent.name, "fakedb")
 
     def test_cli_run_defaults_max_target_seqs(self) -> None:
         parser = build_parser()
@@ -576,7 +624,7 @@ class Stage1Tests(unittest.TestCase):
             _write_fasta(input_dir / "g2.faa", ">G2|b\nMMMMMMMMMM\n")
             _write_fasta(input_dir / "g3.faa", ">G3|orphan\nMMMMMMMMMM\n")
 
-            class MakeupAwareFakeBackend:
+            class MakeupAwareFakeBackend(SearchBackend):
                 name = "diamond"
                 search_calls = 0
 

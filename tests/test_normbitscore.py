@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from nwnet.alignment import SearchBackend
 from nwnet.alignment.hits import compute_weight
 from nwnet.initial_network import InitialNetworkParameters, run_pipeline as run_stage1
 from nwnet.network_optimization.pipeline import _resolve_weight, run_pipeline as run_stage2
@@ -172,7 +173,7 @@ class ResolveWeightTests(unittest.TestCase):
         self.assertAlmostEqual(_resolve_weight(hit, "normbitscore", {}, (0.5, 0.0)), expected)
 
 
-class FakeBackend:
+class FakeBackend(SearchBackend):
     name = "diamond"
 
     def __init__(self) -> None:
@@ -271,7 +272,7 @@ class NormalizedBitscoreEndToEndTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            class CrossCcFakeBackend:
+            class CrossCcFakeBackend(SearchBackend):
                 name = "diamond"
 
                 def check_available(self) -> None:

@@ -246,7 +246,7 @@ def run_one_job(
     started_at = utc_now()
     try:
         raw_hits_path = path / "raw_hits.tsv"
-        if job.target.genome_index in database_cache and hasattr(backend, "search_prebuilt"):
+        if job.target.genome_index in database_cache:
             raw_hits = backend.search_prebuilt(
                 job.source.fasta_path,
                 job.target.fasta_path,
@@ -285,7 +285,7 @@ def prepare_subject_databases(
     backend: SearchBackend,
     jobs: list[ComparisonJob],
 ) -> dict[int, Path]:
-    if backend.name != "diamond" or not hasattr(backend, "make_database"):
+    if not backend.supports_prebuilt_databases:
         return {}
     subject_genomes = sorted(
         {job.target.genome_index: job.target for job in jobs}.values(),
@@ -293,9 +293,9 @@ def prepare_subject_databases(
     )
     if not subject_genomes:
         return {}
-    database_dir = parameters.output_dir / "alignments" / "databases" / "diamond"
+    database_dir = parameters.output_dir / "alignments" / "databases" / backend.name
     ensure_dir(database_dir)
-    log(f"Preparing DIAMOND genome databases: {len(subject_genomes)}")
+    log(f"Preparing {backend.name} genome databases: {len(subject_genomes)}")
     database_cache: dict[int, Path] = {}
     for genome in subject_genomes:
         db_prefix = database_dir / f"genome_{genome.genome_index}"

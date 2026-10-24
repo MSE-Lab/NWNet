@@ -17,6 +17,10 @@ class BackendUnavailableError(RuntimeError):
 
 class SearchBackend(ABC):
     name: str
+    # Whether the backend can build a subject database once and reuse it across jobs.
+    # Callers dispatch on this flag instead of on the backend name, so that a new backend
+    # only has to set it to True and implement the three optional methods below.
+    supports_prebuilt_databases: bool = False
 
     @abstractmethod
     def check_available(self) -> None:
@@ -25,6 +29,37 @@ class SearchBackend(ABC):
     @abstractmethod
     def search(self, query_fasta: Path, subject_fasta: Path, work_dir: Path, threads: int, evalue: float) -> Path:
         raise NotImplementedError
+
+    def make_database(self, subject_fasta: Path, db_prefix: Path) -> None:
+        """Build a reusable subject database. Only called when supports_prebuilt_databases is True."""
+        raise NotImplementedError(f"{self.name} does not support prebuilt databases.")
+
+    def database_path(self, db_prefix: Path) -> Path:
+        """File whose presence proves make_database() produced a usable database."""
+        raise NotImplementedError(f"{self.name} does not support prebuilt databases.")
+
+    def search_database(
+        self,
+        query_fasta: Path,
+        db_prefix: Path,
+        raw_hits: Path,
+        threads: int,
+        evalue: float,
+    ) -> Path:
+        """Search against a database built by make_database()."""
+        raise NotImplementedError(f"{self.name} does not support prebuilt databases.")
+
+    def search_prebuilt(
+        self,
+        query_fasta: Path,
+        subject_fasta: Path,
+        db_prefix: Path,
+        raw_hits: Path,
+        threads: int,
+        evalue: float,
+    ) -> Path:
+        """Build the database if it is missing or stale, then search against it."""
+        raise NotImplementedError(f"{self.name} does not support prebuilt databases.")
 
 
 def run_command(command: list[str]) -> None:

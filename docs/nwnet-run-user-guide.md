@@ -430,6 +430,21 @@ genomes a single protein may have more than 500 genuine homologs, in which case 
 orthologs can be truncated away and the value should be raised. It is part of the job
 signature, so changing it invalidates completed alignment jobs.
 
+Backend differences beyond sensitivity:
+
+```text
+diamond   subject databases are built once per genome and reused by every job
+blastp    each job builds its own BLAST database in the job directory
+```
+
+This asymmetry is deliberate rather than an oversight. Building a database is three
+orders of magnitude cheaper than searching it (for a 4,000-protein genome `makeblastdb`
+takes about 0.03 s while one blastp search takes about 13 s), so caching BLAST databases
+would save roughly 3% of Stage 1. The reason to prefer DIAMOND is the search itself: on a
+6-genome by 800-protein benchmark blastp was about 3.2 times slower than DIAMOND in
+`--more-sensitive` mode. Use `--align-method blastp` when DIAMOND is unavailable or when
+you need BLAST-identical statistics, not for large datasets.
+
 Parallelization strategy:
 
 ```text

@@ -170,8 +170,8 @@ def run_unassigned_makeup(
 
     raw_hits_path = makeup_dir / "raw_hits.tsv"
     try:
-        if backend.name == "diamond" and hasattr(backend, "search_prebuilt"):
-            db_dir = parameters.output_dir / "alignments" / "databases" / "diamond"
+        if backend.supports_prebuilt_databases:
+            db_dir = parameters.output_dir / "alignments" / "databases" / backend.name
             ensure_dir(db_dir)
             db_prefix = db_dir / "all_proteins"
             raw_hits = backend.search_prebuilt(

@@ -6,6 +6,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from nwnet.alignment import get_backend
+from nwnet.core.io_utils import write_json
 from nwnet.network_optimization.base_filters import (
     _genome_indexes_by_protein,
     _record_best,
@@ -25,13 +27,29 @@ from nwnet.network_optimization.graph_utils import (
 )
 from nwnet.parameters import NetworkOptimizationParameters
 from nwnet.network_optimization.jobs import CcPairJob, is_job_complete, write_done_status
-from nwnet.network_optimization.pipeline import cc_fasta_status_path, is_cc_fasta_current, run_pipeline
+from nwnet.network_optimization.pipeline import (
+    cc_database_status_path,
+    cc_fasta_status_path,
+    is_cc_database_current,
+    is_cc_fasta_current,
+    run_pipeline,
+)
 from nwnet.stage_runner import network_optimization_parameters_from_json
 from nwnet.network_optimization.meta_graph import MetaComponentInfo, direct_cc_pair_jobs
 from nwnet.network_optimization.representatives import component_infos, select_representatives
 
 
 class Stage2Tests(unittest.TestCase):
+    def test_is_cc_database_current_asks_the_backend_for_the_database_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_prefix = Path(tmp) / "cc_0"
+            write_json(cc_database_status_path(db_prefix), {"status": "done", "node_signature": "sig"})
+            backend = get_backend("diamond")
+            self.assertFalse(is_cc_database_current(backend, db_prefix, "sig"))
+            db_prefix.with_suffix(".dmnd").write_text("", encoding="utf-8")
+            self.assertTrue(is_cc_database_current(backend, db_prefix, "sig"))
+            self.assertFalse(is_cc_database_current(backend, db_prefix, "other"))
+
     def test_in_memory_and_streaming_base_filters_agree(self) -> None:
         proteins = {
             0: ProteinInfo(0, "G1|a", 0, "G1", "a"),

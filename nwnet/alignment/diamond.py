@@ -22,6 +22,7 @@ SENSITIVITY_FLAGS: dict[str, str | None] = {
 
 class DiamondBackend(SearchBackend):
     name = "diamond"
+    supports_prebuilt_databases = True
 
     def __init__(
         self,
@@ -60,15 +61,18 @@ class DiamondBackend(SearchBackend):
         except RuntimeError as exc:
             if not _is_invalid_database_error(str(exc)):
                 raise
-            db_path = db_prefix.with_suffix(".dmnd")
+            db_path = self.database_path(db_prefix)
             if db_path.exists():
                 db_path.unlink()
             self.make_database(subject_fasta, db_prefix)
             return self.search_database(query_fasta, db_prefix, raw_hits, threads, evalue)
 
+    def database_path(self, db_prefix: Path) -> Path:
+        return db_prefix.with_suffix(".dmnd")
+
     def make_database(self, subject_fasta: Path, db_prefix: Path) -> None:
         ensure_dir(db_prefix.parent)
-        db_path = db_prefix.with_suffix(".dmnd")
+        db_path = self.database_path(db_prefix)
         if db_path.exists() and db_path.stat().st_mtime >= subject_fasta.stat().st_mtime:
             return
         if db_path.exists():

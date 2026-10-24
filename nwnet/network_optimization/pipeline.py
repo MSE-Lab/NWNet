@@ -5,7 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 from time import perf_counter
 
-from nwnet.alignment import get_backend
+from nwnet.alignment import SearchBackend, get_backend
 from nwnet.alignment.hits import parse_indexed_backend_hits, read_hits, write_hits
 from nwnet.core.io_utils import atomic_replace, ensure_dir, read_json, write_json, write_tsv
 from nwnet.core.memory import release_memory
@@ -477,14 +477,14 @@ def prepare_cc_fastas(
 
 def prepare_cc_databases(
     parameters: NetworkOptimizationParameters,
-    backend,
+    backend: SearchBackend,
     jobs: list[CcPairJob],
     cc_fastas: dict[int, Path],
 ) -> dict[int, Path]:
-    if backend.name != "diamond" or not hasattr(backend, "make_database"):
+    if not backend.supports_prebuilt_databases:
         return {}
     subject_cc_ids = sorted({job.right_cc_id for job in jobs})
-    db_dir = parameters.output_dir / "cc_databases" / "diamond"
+    db_dir = parameters.output_dir / "cc_databases" / backend.name
     ensure_dir(db_dir)
     db_by_cc = {cc_id: db_dir / f"cc_{cc_id}" for cc_id in subject_cc_ids}
     missing = [
@@ -492,14 +492,15 @@ def prepare_cc_databases(
         for cc_id in subject_cc_ids
         if parameters.force
         or not is_cc_database_current(
+            backend,
             db_by_cc[cc_id],
             node_signature(_cc_nodes_from_fasta(cc_fastas[cc_id])),
         )
     ]
     if not missing:
-        log(f"Reusing cached DIAMOND CC databases: {len(subject_cc_ids)}")
+        log(f"Reusing cached {backend.name} CC databases: {len(subject_cc_ids)}")
         return db_by_cc
-    log(f"Preparing cached DIAMOND CC databases: missing={len(missing)}, total={len(subject_cc_ids)}")
+    log(f"Preparing cached {backend.name} CC databases: missing={len(missing)}, total={len(subject_cc_ids)}")
     for completed, cc_id in enumerate(missing, start=1):
         signature = node_signature(_cc_nodes_from_fasta(cc_fastas[cc_id]))
         backend.make_database(cc_fastas[cc_id], db_by_cc[cc_id])
@@ -511,14 +512,14 @@ def prepare_cc_databases(
                 "status": "done",
             },
         )
-        progress_bar("Prepare DIAMOND CC DB", completed, len(missing))
+        progress_bar(f"Prepare {backend.name} CC DB", completed, len(missing))
     return db_by_cc
 
 
 def run_one_cc_pair_job(
     parameters: NetworkOptimizationParameters,
     job: CcPairJob,
-    backend,
+    backend: SearchBackend,
     cc_fastas: dict[int, Path],
     cc_databases: dict[int, Path],
     genome_by_index: dict[int, int],
@@ -532,7 +533,7 @@ def run_one_cc_pair_job(
 
     try:
         raw_hits_path = job_dir / "raw_hits.tsv"
-        if job.right_cc_id in cc_databases and hasattr(backend, "search_database"):
+        if job.right_cc_id in cc_databases:
             raw_hits = backend.search_database(
                 left_fasta,
                 cc_databases[job.right_cc_id],
@@ -589,8 +590,8 @@ def is_cc_fasta_current(path: Path, signature: str) -> bool:
     return status.get("status") == "done" and status.get("node_signature") == signature
 
 
-def is_cc_database_current(db_prefix: Path, signature: str) -> bool:
-    if not db_prefix.with_suffix(".dmnd").exists():
+def is_cc_database_current(backend: SearchBackend, db_prefix: Path, signature: str) -> bool:
+    if not backend.database_path(db_prefix).exists():
         return False
     try:
         status = read_json(cc_database_status_path(db_prefix))
