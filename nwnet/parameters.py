@@ -632,7 +632,22 @@ def add_compare_arguments(subparsers: argparse._SubParsersAction[argparse.Argume
     )
 
 
+def _validate_phylo_parameters(args: argparse.Namespace) -> None:
+    """Validate numeric ranges for the phylo command's parameters."""
+    _require_fraction(args.core_threshold, "--core-threshold")
+    _require_positive_int(args.threads, "--threads")
+    _require_positive_int(args.jobs, "--jobs")
+    _require_positive_int(args.min_genes, "--min-genes")
+    if args.max_genes is not None:
+        _require_positive_int(args.max_genes, "--max-genes")
+        if args.max_genes < args.min_genes:
+            raise ValueError(
+                f"--max-genes ({args.max_genes}) must be >= --min-genes ({args.min_genes})."
+            )
+
+
 def phylo_parameters_from_args(args: argparse.Namespace) -> PhyloParameters:
+    _validate_phylo_parameters(args)
     return PhyloParameters(
         input=args.input,
         fasta_dir=args.fasta_dir,
@@ -655,7 +670,29 @@ def phylo_parameters_from_args(args: argparse.Namespace) -> PhyloParameters:
     )
 
 
+def _validate_pan_parameters(args: argparse.Namespace) -> None:
+    """Validate numeric ranges for the pan command's parameters."""
+    if not (1.0 >= args.core_threshold >= args.softcore_threshold >= args.shell_threshold >= 0.0):
+        raise ValueError(
+            "thresholds must satisfy "
+            f"1.0 >= --core-threshold ({args.core_threshold}) >= --softcore-threshold ({args.softcore_threshold}) "
+            f">= --shell-threshold ({args.shell_threshold}) >= 0.0."
+        )
+    _require_positive_int(args.curve_permutations, "--curve-permutations")
+    _require_positive_int(args.bootstrap_n, "--bootstrap-n")
+    _require_positive_int(args.ordination_components, "--ordination-components")
+    if args.extrapolation_factor < 1.0:
+        raise ValueError(f"--extrapolation-factor must be at least 1; got {args.extrapolation_factor}.")
+    if not (0.0 < args.heatmap_sample_frac <= 1.0):
+        raise ValueError(
+            f"--heatmap-sample-frac must be greater than 0 and at most 1; got {args.heatmap_sample_frac}."
+        )
+    if args.heatmap_core_cap is not None and args.heatmap_core_cap < 0:
+        raise ValueError(f"--heatmap-core-cap must be non-negative; got {args.heatmap_core_cap}.")
+
+
 def pan_parameters_from_args(args: argparse.Namespace) -> PanParameters:
+    _validate_pan_parameters(args)
     return PanParameters(
         input=args.input,
         output_dir=args.output_dir,
@@ -684,7 +721,14 @@ def pan_parameters_from_args(args: argparse.Namespace) -> PanParameters:
     )
 
 
+def _validate_compare_parameters(args: argparse.Namespace) -> None:
+    """Validate numeric ranges for the compare command's parameters."""
+    _require_positive_int(args.min_split_genes, "--min-split-genes")
+    _require_fraction(args.min_split_ratio, "--min-split-ratio")
+
+
 def compare_parameters_from_args(args: argparse.Namespace) -> CompareParameters:
+    _validate_compare_parameters(args)
     return CompareParameters(
         input_a=args.input_a,
         input_b=args.input_b,
@@ -700,8 +744,49 @@ def compare_parameters_from_args(args: argparse.Namespace) -> CompareParameters:
     )
 
 
+def _require_positive_int(value: int, option: str) -> None:
+    if value < 1:
+        raise ValueError(f"{option} must be at least 1; got {value}.")
+
+
+def _require_fraction(value: float, option: str) -> None:
+    if not (0.0 <= value <= 1.0):
+        raise ValueError(f"{option} must be between 0 and 1; got {value}.")
+
+
 def _validate_run_parameters(args: argparse.Namespace) -> None:
     """Validate numeric ranges for the run command's parameters."""
+    _require_positive_int(args.threads, "--threads")
+    if args.k is not None:
+        _require_positive_int(args.k, "--k")
+    if args.rbh_parallel_jobs is not None:
+        _require_positive_int(args.rbh_parallel_jobs, "--rbh-parallel-jobs")
+    _require_positive_int(args.min_cc_size_for_representatives, "--min-cc-size-for-representatives")
+    _require_positive_int(args.min_cc_size_for_adaptive_mcl, "--min-cc-size-for-adaptive-mcl")
+    _require_positive_int(args.max_meta_component_protein_count, "--max-meta-component-protein-count")
+    if args.skip_largest_meta_components < 0:
+        raise ValueError(
+            f"--skip-largest-meta-components must be non-negative; got {args.skip_largest_meta_components}."
+        )
+    if args.min_weight < 0.0:
+        # Weights are not necessarily normalized (bitscore/evalue weighting), so only
+        # non-negativity can be required here.
+        raise ValueError(f"--min-weight must be non-negative; got {args.min_weight}.")
+    if not (0.0 < args.cross_cc_weight_discount <= 1.0):
+        raise ValueError(
+            f"--cross-cc-weight-discount must be greater than 0 and at most 1; got {args.cross_cc_weight_discount}."
+        )
+    _require_fraction(args.modularity_threshold, "--modularity-threshold")
+    if args.copy_number_threshold <= 1.0:
+        raise ValueError(f"--copy-number-threshold must be greater than 1; got {args.copy_number_threshold}.")
+    _require_fraction(args.genome_coverage_threshold, "--genome-coverage-threshold")
+    _require_fraction(args.single_copy_threshold, "--single-copy-threshold")
+    _require_fraction(args.post_mcl_min_connectivity, "--post-mcl-min-connectivity")
+    _require_fraction(args.post_mcl_min_genome_jaccard, "--post-mcl-min-genome-jaccard")
+    _require_fraction(args.softcore_coverage_threshold, "--softcore-coverage-threshold")
+    _require_fraction(args.softcore_single_copy_threshold, "--softcore-single-copy-threshold")
+    if args.softcore_max_evalue <= 0.0:
+        raise ValueError(f"--softcore-max-evalue must be positive; got {args.softcore_max_evalue}.")
     if not (0.0 <= args.min_identity <= 100.0):
         raise ValueError(f"--min-identity must be between 0 and 100; got {args.min_identity}.")
     if not (0.0 <= args.min_coverage <= 1.0):

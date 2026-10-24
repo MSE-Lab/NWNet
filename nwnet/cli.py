@@ -85,7 +85,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "compare":
-        params = compare_parameters_from_args(args)
+        try:
+            params = compare_parameters_from_args(args)
+        except ValueError as exc:
+            print(f"ERROR: {exc}")
+            return 1
         if params.output_dir is not None and params.output_dir.exists() and not params.force:
             if any(params.output_dir.iterdir()):
                 print(f"ERROR: Output directory {params.output_dir} already exists and is not empty. Use --force to overwrite.")
@@ -115,13 +119,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "pan":
-        params = pan_parameters_from_args(args)
-        if not (1.0 >= params.core_threshold >= params.softcore_threshold >= params.shell_threshold >= 0.0):
-            print(
-                "ERROR: thresholds must satisfy "
-                f"1.0 >= --core-threshold ({params.core_threshold}) >= --softcore-threshold ({params.softcore_threshold}) "
-                f">= --shell-threshold ({params.shell_threshold}) >= 0.0."
-            )
+        try:
+            params = pan_parameters_from_args(args)
+        except ValueError as exc:
+            print(f"ERROR: {exc}")
             return 1
         if params.output_dir.exists() and not params.force:
             if any(params.output_dir.iterdir()):
@@ -174,7 +175,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "phylo":
-        params = phylo_parameters_from_args(args)
+        try:
+            params = phylo_parameters_from_args(args)
+        except ValueError as exc:
+            print(f"ERROR: {exc}")
+            return 1
         if params.output_dir.exists() and not params.force:
             if any(params.output_dir.iterdir()):
                 print(f"ERROR: Output directory {params.output_dir} already exists and is not empty. Use --force to overwrite.")

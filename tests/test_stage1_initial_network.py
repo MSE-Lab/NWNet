@@ -292,15 +292,77 @@ class Stage1Tests(unittest.TestCase):
                 ["run", "--input-dir", "input", "--output-dir", "output", "--keep-intermediates"]
             )
 
+    def test_cli_run_rejects_out_of_range_values(self) -> None:
+        parser = build_parser()
+        base = ["run", "--input-dir", "input", "--output-dir", "output"]
+        invalid_options = [
+            ["--threads", "0"],
+            ["--k", "0"],
+            ["--rbh-parallel-jobs", "0"],
+            ["--min-cc-size-for-representatives", "0"],
+            ["--min-cc-size-for-adaptive-mcl", "0"],
+            ["--max-meta-component-protein-count", "0"],
+            ["--skip-largest-meta-components", "-1"],
+            ["--min-weight", "-0.1"],
+            ["--cross-cc-weight-discount", "0"],
+            ["--cross-cc-weight-discount", "1.5"],
+            ["--modularity-threshold", "1.5"],
+            ["--copy-number-threshold", "1.0"],
+            ["--genome-coverage-threshold", "5"],
+            ["--single-copy-threshold", "-0.1"],
+            ["--post-mcl-min-connectivity", "1.5"],
+            ["--post-mcl-min-genome-jaccard", "2"],
+            ["--softcore-coverage-threshold", "1.5"],
+            ["--softcore-single-copy-threshold", "1.5"],
+            ["--softcore-max-evalue", "0"],
+        ]
+        for option in invalid_options:
+            with self.subTest(option=option):
+                with self.assertRaises(ValueError):
+                    pipeline_parameters_from_args(parser.parse_args(base + option))
+
     def test_preflight_checks_mcl_for_adaptive_mode(self) -> None:
         fake_backend = FakeBackend()
-        with (
-            patch("nwnet.preflight.get_backend", return_value=fake_backend),
-            patch("nwnet.preflight.check_mcl_available") as mocked_check_mcl,
-        ):
-            check_preflight(PipelineParameters(input_dir=Path("input"), output_dir=Path("output"), mcl_mode="adaptive"))
+        with tempfile.TemporaryDirectory() as tmp:
+            input_dir = Path(tmp) / "input"
+            input_dir.mkdir()
+            _write_fasta(input_dir / "g1.faa", ">G1|a\nMMMM\n")
+            _write_fasta(input_dir / "g2.faa", ">G2|b\nMMMM\n")
+            with (
+                patch("nwnet.preflight.get_backend", return_value=fake_backend),
+                patch("nwnet.preflight.check_mcl_available") as mocked_check_mcl,
+            ):
+                check_preflight(
+                    PipelineParameters(input_dir=input_dir, output_dir=Path(tmp) / "output", mcl_mode="adaptive")
+                )
 
         mocked_check_mcl.assert_called_once_with("mcl")
+
+    def test_preflight_rejects_missing_input_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(FileNotFoundError):
+                check_preflight(
+                    PipelineParameters(input_dir=Path(tmp) / "missing", output_dir=Path(tmp) / "output")
+                )
+
+    def test_preflight_rejects_single_fasta_input(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            input_dir = Path(tmp) / "input"
+            input_dir.mkdir()
+            _write_fasta(input_dir / "g1.faa", ">G1|a\nMMMM\n")
+            with self.assertRaises(ValueError):
+                check_preflight(
+                    PipelineParameters(input_dir=input_dir, output_dir=Path(tmp) / "output")
+                )
+
+    def test_run_pipeline_rejects_bad_input_before_creating_output(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            output_dir = Path(tmp) / "output"
+            with self.assertRaises(FileNotFoundError):
+                run_full_pipeline(
+                    PipelineParameters(input_dir=Path(tmp) / "missing", output_dir=output_dir)
+                )
+            self.assertFalse(output_dir.exists())
 
     def test_full_pipeline_connects_stage1_to_stage4(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -410,13 +472,21 @@ class Stage1Tests(unittest.TestCase):
             result_dir = output_dir / "Orthogroups"
             result_dir.mkdir(parents=True)
             (result_dir / "Orthogroups.txt").write_text("OG0000000: G1|a G2|b\n", encoding="utf-8")
+            input_dir = root / "input"
+            input_dir.mkdir()
+            _write_fasta(input_dir / "g1.faa", ">G1|a\nMMMM\n")
+            _write_fasta(input_dir / "g2.faa", ">G2|b\nMMMM\n")
 
             with self.assertRaises(ExistingResultsError):
-                run_full_pipeline(PipelineParameters(input_dir=root / "input", output_dir=output_dir))
+                run_full_pipeline(PipelineParameters(input_dir=input_dir, output_dir=output_dir))
 
     def test_full_pipeline_runs_stage2_and_stage3_in_subprocess(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            input_dir = root / "input"
+            input_dir.mkdir()
+            _write_fasta(input_dir / "g1.faa", ">G1|a\nMMMM\n")
+            _write_fasta(input_dir / "g2.faa", ">G2|b\nMMMM\n")
             with (
                 patch("nwnet.pipeline.check_preflight"),
                 patch("nwnet.pipeline.run_initial_network_pipeline", return_value={"initial_edge_count": 0}),
@@ -429,7 +499,7 @@ class Stage1Tests(unittest.TestCase):
                 ) as mocked_stage_subprocess,
                 patch("nwnet.pipeline.run_orthogroup_pipeline", return_value={"orthogroup_count": 1}),
             ):
-                summary = run_full_pipeline(PipelineParameters(input_dir=root / "input", output_dir=root / "output"))
+                summary = run_full_pipeline(PipelineParameters(input_dir=input_dir, output_dir=root / "output"))
 
             stage_keys = [call.args[1] for call in mocked_stage_subprocess.call_args_list]
             self.assertEqual(stage_keys, ["network_optimization", "mcl"])

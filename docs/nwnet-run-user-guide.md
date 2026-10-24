@@ -283,10 +283,10 @@ nwnet/parameters.py
 
 Functions:
 
-1. Parse command-line arguments.
-2. Configure `nwnet.log`.
+1. Parse command-line arguments and validate their numeric ranges (invalid values abort immediately with an `ERROR: ...` message, before anything is written).
+2. Validate the input FASTA directory, then configure `nwnet.log`.
 3. Check whether the final-result directory already exists.
-4. Check the external tools required by this run.
+4. Check the input directory again and the external tools required by this run.
 5. Execute the four stages in sequence.
 6. Stage 2 network optimization and Stage 3 MCL are executed by internal subprocesses by default; after a subprocess finishes, the operating system reclaims that stage's Python heap memory, and the parent process only reads a very small summary JSON.
 7. Output the elapsed time of each stage and the total elapsed time.
@@ -294,11 +294,15 @@ Functions:
 Preflight checks:
 
 ```text
+--input-dir             -> must exist and contain at least two .faa/.fa/.fasta files
 --align-method diamond  -> checks diamond
 --align-method blastp   -> checks blastp and makeblastdb
 any mcl mode            -> checks mcl
 adaptive MCL large-CC analysis -> requires Python igraph
 ```
+
+The input-directory check also runs before `nwnet.log` is created, so a missing or
+almost-empty input directory does not leave an empty output directory behind.
 
 Screen output is also written to:
 

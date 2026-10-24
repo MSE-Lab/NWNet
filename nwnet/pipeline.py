@@ -24,7 +24,7 @@ from nwnet.parameters import (
     network_optimization_parameters,
     orthogroup_parameters,
 )
-from nwnet.preflight import check_preflight
+from nwnet.preflight import check_input_directory, check_preflight
 
 
 class ExistingResultsError(RuntimeError):
@@ -32,6 +32,9 @@ class ExistingResultsError(RuntimeError):
 
 
 def run_pipeline(parameters: PipelineParameters) -> dict[str, object]:
+    # Validated before the log file and output directory are created, so an invalid
+    # input directory does not leave an empty output tree behind.
+    check_input_directory(parameters.input_dir)
     configure_log_file(parameters.output_dir / "nwnet.log")
     check_final_results_guard(parameters)
     total_started = perf_counter()
