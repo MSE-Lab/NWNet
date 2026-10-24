@@ -214,7 +214,7 @@ def add_pipeline_arguments(subparsers: argparse._SubParsersAction[argparse.Argum
     run.set_defaults(command="run")
     run.add_argument("--input-dir", required=True, type=Path, help="Directory containing protein FASTA files; each file represents one genome.")
     run.add_argument("--output-dir", required=True, type=Path, help="Pipeline output directory.")
-    run.add_argument("--align-method", default="diamond", choices=["diamond", "blastp", "mmseqs2"], help="Alignment method used wherever sequence comparison is needed. Default: diamond.")
+    run.add_argument("--align-method", default="diamond", choices=["diamond", "blastp"], help="Alignment method used wherever sequence comparison is needed. Default: diamond.")
     run.add_argument(
         "--diamond-mode",
         default="more-sensitive",

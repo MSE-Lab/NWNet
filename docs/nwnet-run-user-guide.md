@@ -55,7 +55,6 @@ External tools:
 ```text
 DIAMOND    default alignment tool
 BLASTP     optional alignment tool
-MMseqs2    optional alignment tool
 MCL        clustering tool, checked at the start of the pipeline in both global and adaptive modes
 ```
 
@@ -284,7 +283,6 @@ Preflight checks:
 ```text
 --align-method diamond  -> checks diamond
 --align-method blastp   -> checks blastp and makeblastdb
---align-method mmseqs2  -> checks mmseqs
 any mcl mode            -> checks mcl
 adaptive MCL large-CC analysis -> requires Python igraph
 ```
@@ -386,7 +384,6 @@ Alignment tools:
 ```text
 --align-method diamond   default
 --align-method blastp
---align-method mmseqs2
 ```
 
 Parallelization strategy:
@@ -1098,7 +1095,7 @@ Only protein pairs from different genomes are output; paralog pairs within the s
 ### 11.2 Alignment Parameters
 
 ```text
---align-method   diamond / blastp / mmseqs2, default diamond
+--align-method   diamond / blastp, default diamond
 --threads        total thread count
 --min-identity   default 20.0
 --min-coverage   default 0.5

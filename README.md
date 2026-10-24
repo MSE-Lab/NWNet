@@ -39,7 +39,6 @@ pip install -e .
 | :--- | :--- | :--- |
 | [DIAMOND](https://github.com/bbuchfink/diamond) | `nwnet run` | Protein alignment (default backend) |
 | [NCBI BLAST+](https://blast.ncbi.nlm.nih.gov/) (`blastp`) | `nwnet run` | Optional alternative backend (`--align-method blastp`) |
-| [MMseqs2](https://github.com/soedinglab/MMseqs2) | `nwnet run` | Optional alternative backend (`--align-method mmseqs2`) |
 | [MCL](https://micans.org/mcl/) | `nwnet run` | Graph clustering |
 | [MAFFT](https://mafft.cbrc.jp/alignment/software/) | `nwnet phylo` | Single-gene alignment |
 | [trimAl](https://github.com/inab/trimal) | `nwnet phylo` | Alignment trimming |
