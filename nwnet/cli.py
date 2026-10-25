@@ -227,4 +227,3 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     parser.error(f"Unknown command: {args.command}")
-    return 2

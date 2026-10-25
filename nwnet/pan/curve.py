@@ -31,7 +31,7 @@ class HeapsFit:
 class CoreGenomeFit:
     """Exponential decay model for the core-genome depletion curve.
 
-    core_size(N) = core_inf + amplitude * exp(-alpha * (N - 1))
+    Core_size(N) = core_inf + amplitude * exp(-alpha * (N - 1))
 
     `core_inf` estimates the asymptotic (saturated) core-genome size as more
     genomes are added; `alpha` controls how fast the core genome shrinks
@@ -137,7 +137,7 @@ def compute_rarefaction_curve(
 def _fit_heaps_from_arrays(genome_counts: list[int], pan_values: list[float]) -> HeapsFit | None:
     """Fit pan_size(N) = kappa * N^gamma via log-log least squares.
 
-    gamma > 0 (typically close to but below 1) indicates an "open" pan-genome
+    Gamma > 0 (typically close to but below 1) indicates an "open" pan-genome
     (still discovering new gene families as more genomes are added); gamma
     close to 0 indicates a "closed" pan-genome.
     """

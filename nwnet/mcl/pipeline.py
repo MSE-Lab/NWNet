@@ -300,7 +300,7 @@ def load_protein_to_genome(proteins_tsv: Path | None) -> tuple[list[int], int]:
 
     Returns an empty list and genome_count=0 when no mapping is configured or the
     file is missing, in which case the core single-copy override is simply disabled
-    (equivalent to prior behaviour based purely on topology).
+    (equivalent to prior behavior based purely on topology).
     """
     if proteins_tsv is None or not proteins_tsv.exists():
         return [], 0

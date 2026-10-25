@@ -13,14 +13,14 @@ def find_executable(name: str, override: str | Path | None = None) -> str:
     """Resolve the path to an external tool executable.
 
     If `override` is provided, it is used as-is (either a bare command name to
-    look up on PATH, or a full/relative path to the binary). Otherwise `name`
+    look up on PATH, or a full/relative path to the binary). Otherwise, `name`
     is looked up on PATH. Raises ExternalToolError with a clear message if the
     executable cannot be found.
     """
     candidate = str(override) if override else name
     resolved = shutil.which(candidate)
     if resolved is None:
-        # Allow explicit paths that shutil.which may not resolve (e.g. relative paths).
+        # Allow explicit paths that shutil.which may not resolve (e.g., relative paths).
         candidate_path = Path(candidate)
         if candidate_path.is_file():
             return str(candidate_path)

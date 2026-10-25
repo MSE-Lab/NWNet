@@ -9,7 +9,7 @@ from nwnet.alignment import SearchBackend, get_backend
 from nwnet.alignment.hits import parse_indexed_backend_hits, read_hits, write_hits
 from nwnet.core.io_utils import atomic_replace, ensure_dir, read_json, write_json, write_tsv
 from nwnet.core.memory import release_memory
-from nwnet.core.progress import log, progress_bar, stage
+from nwnet.core.progress import format_elapsed, log, progress_bar, stage
 from nwnet.core.scheduler import choose_thread_layout
 from nwnet.core.signatures import node_signature
 
@@ -646,15 +646,3 @@ def apply_weight_discount(edges: list[EdgeRecord], factor: float) -> list[EdgeRe
 def chain_edges(*edge_groups: list[WeightedEdge]):
     for edges in edge_groups:
         yield from edges
-
-
-def format_elapsed(seconds: float) -> str:
-    seconds = max(0.0, seconds)
-    hours, remainder = divmod(int(seconds), 3600)
-    minutes, whole_seconds = divmod(remainder, 60)
-    milliseconds = int((seconds - int(seconds)) * 1000)
-    if hours:
-        return f"{hours}h {minutes}m {whole_seconds}.{milliseconds:03d}s"
-    if minutes:
-        return f"{minutes}m {whole_seconds}.{milliseconds:03d}s"
-    return f"{whole_seconds}.{milliseconds:03d}s"

@@ -10,7 +10,7 @@ from time import perf_counter
 from nwnet.initial_network.pipeline import run_pipeline as run_initial_network_pipeline
 from nwnet.orthogroups.pipeline import run_pipeline as run_orthogroup_pipeline
 from nwnet.core.memory import release_memory
-from nwnet.core.progress import configure_log_file, log, stage
+from nwnet.core.progress import configure_log_file, format_elapsed, log, stage
 from nwnet.core.io_utils import read_json, write_json
 from nwnet.parameters import (
     MclParameters,
@@ -170,15 +170,3 @@ def serialize_stage_parameters(parameters: NetworkOptimizationParameters | MclPa
         value = getattr(parameters, field.name)
         serialized[field.name] = str(value) if isinstance(value, Path) else value
     return serialized
-
-
-def format_elapsed(seconds: float) -> str:
-    seconds = max(0.0, seconds)
-    hours, remainder = divmod(int(seconds), 3600)
-    minutes, whole_seconds = divmod(remainder, 60)
-    milliseconds = int((seconds - int(seconds)) * 1000)
-    if hours:
-        return f"{hours}h {minutes}m {whole_seconds}.{milliseconds:03d}s"
-    if minutes:
-        return f"{minutes}m {whole_seconds}.{milliseconds:03d}s"
-    return f"{whole_seconds}.{milliseconds:03d}s"

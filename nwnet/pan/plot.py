@@ -12,7 +12,7 @@ from nwnet.pan.stats import PanStatsResult
 def _pyplot():
     """Lazily import matplotlib.pyplot with the Agg backend.
 
-    matplotlib is imported lazily so that the NWNet CLI starts quickly and
+    Matplotlib is imported lazily so that the NWNet CLI starts quickly and
     does not require matplotlib at startup for subcommands that do not plot.
     """
     import matplotlib

@@ -57,22 +57,84 @@ def _comb2(n: int) -> int:
     return (n * (n - 1)) // 2 if n >= 2 else 0
 
 
+def _contingency_table(
+    labels_a: list[int | str], labels_b: list[int | str]
+) -> tuple[dict[tuple[int | str, int | str], int], dict[int | str, int], dict[int | str, int]]:
+    """Build the contingency table and its row/column sums (shared by several metrics)."""
+    contingency: dict[tuple[int | str, int | str], int] = Counter(zip(labels_a, labels_b))
+    row_sums: dict[int | str, int] = Counter()
+    col_sums: dict[int | str, int] = Counter()
+    for (la, lb), count in contingency.items():
+        row_sums[la] += count
+        col_sums[lb] += count
+    return contingency, row_sums, col_sums
+
+
+def _comb2_sums(
+    contingency: dict[tuple[int | str, int | str], int],
+    row_sums: dict[int | str, int],
+    col_sums: dict[int | str, int],
+) -> tuple[int, int, int]:
+    """Sum of C(n, 2) over contingency cells, rows, and columns (shared by ARI and FMI)."""
+    return (
+        sum(_comb2(count) for count in contingency.values()),
+        sum(_comb2(count) for count in row_sums.values()),
+        sum(_comb2(count) for count in col_sums.values()),
+    )
+
+
+def _normalizer(average_method: str, ha: float, hb: float) -> float:
+    """Pick the MI normalizer for a given averaging method (shared by NMI and AMI)."""
+    if average_method == "geometric":
+        return math.sqrt(ha * hb)
+    if average_method == "min":
+        return min(ha, hb)
+    if average_method == "max":
+        return max(ha, hb)
+    return (ha + hb) / 2.0  # "arithmetic" (default) and any unknown value
+
+
+def _detect_events(
+    source_clusters: dict[str, list[str]],
+    gene_to_target: dict[str, str],
+    min_genes: int,
+    min_ratio: float,
+    make_event,
+) -> list:
+    """Shared core of split/merge detection.
+
+    For each cluster in ``source_clusters``, count how its genes map to clusters in the
+    other partition; if at least two target clusters each account for ``min_genes`` genes
+    and a fraction ``min_ratio`` of the source size, record an event via ``make_event``.
+    """
+    events = []
+    for cid, genes in sorted(source_clusters.items()):
+        size = len(genes)
+        if size < min_genes * 2:
+            continue
+        hits: dict[str, int] = Counter()
+        for g in genes:
+            target = gene_to_target.get(g)
+            if target is not None:
+                hits[target] += 1
+        qualifying = [
+            (target, count, count / size)
+            for target, count in hits.items()
+            if count >= min_genes and (count / size) >= min_ratio
+        ]
+        if len(qualifying) >= 2:
+            qualifying.sort(key=lambda x: x[1], reverse=True)
+            events.append(make_event(cid, size, qualifying))
+    return events
+
+
 def adjusted_rand_score(labels_a: list[int | str], labels_b: list[int | str]) -> float:
     n_samples = len(labels_a)
     if n_samples <= 1:
         return 1.0
 
-    contingency: dict[tuple[int | str, int | str], int] = Counter(zip(labels_a, labels_b))
-    row_sums: dict[int | str, int] = Counter()
-    col_sums: dict[int | str, int] = Counter()
-
-    for (la, lb), count in contingency.items():
-        row_sums[la] += count
-        col_sums[lb] += count
-
-    sum_comb_c = sum(_comb2(count) for count in contingency.values())
-    sum_comb_a = sum(_comb2(count) for count in row_sums.values())
-    sum_comb_b = sum(_comb2(count) for count in col_sums.values())
+    contingency, row_sums, col_sums = _contingency_table(labels_a, labels_b)
+    sum_comb_c, sum_comb_a, sum_comb_b = _comb2_sums(contingency, row_sums, col_sums)
     total_comb = _comb2(n_samples)
 
     if total_comb == 0:
@@ -92,13 +154,7 @@ def mutual_info_score(labels_a: list[int | str], labels_b: list[int | str]) -> f
     if n_samples <= 1:
         return 0.0
 
-    contingency: dict[tuple[int | str, int | str], int] = Counter(zip(labels_a, labels_b))
-    row_sums: dict[int | str, int] = Counter()
-    col_sums: dict[int | str, int] = Counter()
-
-    for (la, lb), count in contingency.items():
-        row_sums[la] += count
-        col_sums[lb] += count
+    contingency, row_sums, col_sums = _contingency_table(labels_a, labels_b)
 
     mi = 0.0
     for (la, lb), nij in contingency.items():
@@ -132,17 +188,7 @@ def normalized_mutual_info_score(
     if ha == 0.0 and hb == 0.0:
         return 1.0
 
-    if average_method == "arithmetic":
-        normalizer = (ha + hb) / 2.0
-    elif average_method == "geometric":
-        normalizer = math.sqrt(ha * hb)
-    elif average_method == "min":
-        normalizer = min(ha, hb)
-    elif average_method == "max":
-        normalizer = max(ha, hb)
-    else:
-        normalizer = (ha + hb) / 2.0
-
+    normalizer = _normalizer(average_method, ha, hb)
     if normalizer == 0.0:
         return 1.0
 
@@ -204,14 +250,7 @@ def adjusted_mutual_info_score(
     if n_samples <= 1:
         return 1.0
 
-    contingency: dict[tuple[int | str, int | str], int] = Counter(zip(labels_a, labels_b))
-    row_sums_map: dict[int | str, int] = Counter()
-    col_sums_map: dict[int | str, int] = Counter()
-
-    for (la, lb), count in contingency.items():
-        row_sums_map[la] += count
-        col_sums_map[lb] += count
-
+    contingency, row_sums_map, col_sums_map = _contingency_table(labels_a, labels_b)
     row_sums = list(row_sums_map.values())
     col_sums = list(col_sums_map.values())
 
@@ -223,17 +262,7 @@ def adjusted_mutual_info_score(
         return 1.0
 
     emi = _expected_mutual_info(row_sums, col_sums, n_samples)
-
-    if average_method == "arithmetic":
-        normalizer = (ha + hb) / 2.0
-    elif average_method == "geometric":
-        normalizer = math.sqrt(ha * hb)
-    elif average_method == "min":
-        normalizer = min(ha, hb)
-    elif average_method == "max":
-        normalizer = max(ha, hb)
-    else:
-        normalizer = (ha + hb) / 2.0
+    normalizer = _normalizer(average_method, ha, hb)
 
     denominator = normalizer - emi
     if denominator <= 0.0:
@@ -248,17 +277,8 @@ def fowlkes_mallows_score(labels_a: list[int | str], labels_b: list[int | str]) 
     if n_samples <= 1:
         return 1.0
 
-    contingency: dict[tuple[int | str, int | str], int] = Counter(zip(labels_a, labels_b))
-    row_sums: dict[int | str, int] = Counter()
-    col_sums: dict[int | str, int] = Counter()
-
-    for (la, lb), count in contingency.items():
-        row_sums[la] += count
-        col_sums[lb] += count
-
-    tk = sum(_comb2(count) for count in contingency.values())
-    pk = sum(_comb2(count) for count in row_sums.values())
-    qk = sum(_comb2(count) for count in col_sums.values())
+    contingency, row_sums, col_sums = _contingency_table(labels_a, labels_b)
+    tk, pk, qk = _comb2_sums(contingency, row_sums, col_sums)
 
     denom = math.sqrt(pk * qk)
     if denom == 0.0:
@@ -269,18 +289,12 @@ def fowlkes_mallows_score(labels_a: list[int | str], labels_b: list[int | str]) 
 def homogeneity_completeness_v_measure(
     labels_a: list[int | str], labels_b: list[int | str]
 ) -> tuple[float, float, float]:
-    """Compute (homogeneity, completeness, v_measure). labels_a is treated as ground truth / ref."""
+    """Compute (homogeneity, completeness, v_measure). Labels_a is treated as ground truth / ref."""
     n_samples = len(labels_a)
     if n_samples <= 1:
         return 1.0, 1.0, 1.0
 
-    contingency: dict[tuple[int | str, int | str], int] = Counter(zip(labels_a, labels_b))
-    row_sums: dict[int | str, int] = Counter()
-    col_sums: dict[int | str, int] = Counter()
-
-    for (la, lb), count in contingency.items():
-        row_sums[la] += count
-        col_sums[lb] += count
+    contingency, row_sums, col_sums = _contingency_table(labels_a, labels_b)
 
     ha = entropy(labels_a)
     hb = entropy(labels_b)
@@ -442,36 +456,13 @@ def detect_split_events(
     min_split_genes: int = 2,
     min_split_ratio: float = 0.1,
 ) -> list[SplitEvent]:
-    splits: list[SplitEvent] = []
-
-    for cid_a, genes_a in sorted(clusters_a.items()):
-        size_a = len(genes_a)
-        if size_a < min_split_genes * 2:
-            continue
-
-        b_hits: dict[str, int] = Counter()
-        for g in genes_a:
-            cid_b = gene_to_cluster_b.get(g)
-            if cid_b is not None:
-                b_hits[cid_b] += 1
-
-        qualifying_targets = [
-            (cid_b, count, count / size_a)
-            for cid_b, count in b_hits.items()
-            if count >= min_split_genes and (count / size_a) >= min_split_ratio
-        ]
-
-        if len(qualifying_targets) >= 2:
-            qualifying_targets.sort(key=lambda x: x[1], reverse=True)
-            splits.append(
-                SplitEvent(
-                    source_og=cid_a,
-                    source_size=size_a,
-                    target_ogs=qualifying_targets,
-                )
-            )
-
-    return splits
+    return _detect_events(
+        clusters_a,
+        gene_to_cluster_b,
+        min_split_genes,
+        min_split_ratio,
+        lambda cid, size, qualifying: SplitEvent(source_og=cid, source_size=size, target_ogs=qualifying),
+    )
 
 
 def detect_merge_events(
@@ -482,33 +473,10 @@ def detect_merge_events(
     min_merge_ratio: float = 0.1,
 ) -> list[MergeEvent]:
     """Detect clusters in B that are composed of multiple clusters from A."""
-    merges: list[MergeEvent] = []
-
-    for cid_b, genes_b in sorted(clusters_b.items()):
-        size_b = len(genes_b)
-        if size_b < min_merge_genes * 2:
-            continue
-
-        a_hits: dict[str, int] = Counter()
-        for g in genes_b:
-            cid_a = gene_to_cluster_a.get(g)
-            if cid_a is not None:
-                a_hits[cid_a] += 1
-
-        qualifying_sources = [
-            (cid_a, count, count / size_b)
-            for cid_a, count in a_hits.items()
-            if count >= min_merge_genes and (count / size_b) >= min_merge_ratio
-        ]
-
-        if len(qualifying_sources) >= 2:
-            qualifying_sources.sort(key=lambda x: x[1], reverse=True)
-            merges.append(
-                MergeEvent(
-                    target_og=cid_b,
-                    target_size=size_b,
-                    source_ogs=qualifying_sources,
-                )
-            )
-
-    return merges
+    return _detect_events(
+        clusters_b,
+        gene_to_cluster_a,
+        min_merge_genes,
+        min_merge_ratio,
+        lambda cid, size, qualifying: MergeEvent(target_og=cid, target_size=size, source_ogs=qualifying),
+    )

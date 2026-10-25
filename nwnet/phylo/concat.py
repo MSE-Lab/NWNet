@@ -26,11 +26,11 @@ def concatenate_alignments(
 ) -> tuple[dict[str, str], list[GenePartition]]:
     """Concatenate per-orthogroup alignments into a single supermatrix.
 
-    `alignments` maps cluster_id -> {header -> aligned_sequence}. By default
+    `alignments` maps cluster_id -> {header -> aligned_sequence}. By default,
     (`gene_to_genome=None`) headers are assumed to already be genome IDs, for
     backward compatibility. When `gene_to_genome` is provided, headers are
     treated as original gene IDs and are translated to genome IDs here -
-    i.e. the gene-ID -> genome-ID collapse only happens at this final
+    i.e., the gene-ID -> genome-ID collapse only happens at this final
     concatenation step, not earlier during alignment/trimming. Genomes
     missing from a given alignment are padded with gap ('-') characters of
     that alignment's length. Cluster IDs are processed in sorted order for

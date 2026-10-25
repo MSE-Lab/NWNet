@@ -63,7 +63,7 @@ def identify_candidate_softcore_clusters(
 
         covered_genomes = set(genome_counts.keys())
         coverage = len(covered_genomes) / total_genomes
-        # Check if coverage is in the SoftCore window (e.g. >= 0.95 and < 0.99)
+        # Check if coverage is in the SoftCore window (e.g., >= 0.95 and < 0.99)
         if coverage < coverage_threshold or coverage >= 0.99:
             continue
 

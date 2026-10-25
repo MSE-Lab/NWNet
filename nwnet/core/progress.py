@@ -20,6 +20,18 @@ def timestamp() -> str:
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
+def format_elapsed(seconds: float) -> str:
+    seconds = max(0.0, seconds)
+    hours, remainder = divmod(int(seconds), 3600)
+    minutes, whole_seconds = divmod(remainder, 60)
+    milliseconds = int((seconds - int(seconds)) * 1000)
+    if hours:
+        return f"{hours}h {minutes}m {whole_seconds}.{milliseconds:03d}s"
+    if minutes:
+        return f"{minutes}m {whole_seconds}.{milliseconds:03d}s"
+    return f"{whole_seconds}.{milliseconds:03d}s"
+
+
 def log(message: str) -> None:
     _finish_active_progress()
     _emit(_format_line(message))

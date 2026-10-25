@@ -150,6 +150,22 @@ def format_terminal_summary(res: ComparisonResult) -> str:
     return "\n".join(lines)
 
 
+def _jaccard_table(dist: JaccardDistribution, total_clusters: int) -> list[str]:
+    """Render a Jaccard overlap distribution as Markdown table rows (shared by both directions)."""
+    denom = max(1, total_clusters)
+    return [
+        "| Jaccard Similarity Range | Count | Percentage |",
+        "| :--- | :--- | :--- |",
+        f"| Exact Match (`Jaccard = 1.0`) | {dist.exact_match_count:,} | {dist.exact_match_count / denom * 100:.2f}% |",
+        f"| High Overlap (`0.9 <= Jaccard < 1.0`) | {dist.high_similarity_count:,} | {dist.high_similarity_count / denom * 100:.2f}% |",
+        f"| Moderate Overlap (`0.5 <= Jaccard < 0.9`) | {dist.moderate_similarity_count:,} | {dist.moderate_similarity_count / denom * 100:.2f}% |",
+        f"| Low Overlap (`0.0 < Jaccard < 0.5`) | {dist.low_similarity_count:,} | {dist.low_similarity_count / denom * 100:.2f}% |",
+        f"| No Overlap (`Jaccard = 0.0`) | {dist.no_match_count:,} | {dist.no_match_count / denom * 100:.2f}% |",
+        f"| **Mean Jaccard** | **{dist.mean_jaccard:.4f}** | - |",
+        f"| **Median Jaccard** | **{dist.median_jaccard:.4f}** | - |",
+    ]
+
+
 def generate_markdown_report(res: ComparisonResult) -> str:
     pm = res.partition_metrics
     ja = res.jaccard_a_to_b
@@ -194,27 +210,11 @@ def generate_markdown_report(res: ComparisonResult) -> str:
         "",
         f"### {res.name_a} compared against {res.name_b}",
         "",
-        "| Jaccard Similarity Range | Count | Percentage |",
-        "| :--- | :--- | :--- |",
-        f"| Exact Match (`Jaccard = 1.0`) | {ja.exact_match_count:,} | {ja.exact_match_count / max(1, res.total_clusters_a) * 100:.2f}% |",
-        f"| High Overlap (`0.9 <= Jaccard < 1.0`) | {ja.high_similarity_count:,} | {ja.high_similarity_count / max(1, res.total_clusters_a) * 100:.2f}% |",
-        f"| Moderate Overlap (`0.5 <= Jaccard < 0.9`) | {ja.moderate_similarity_count:,} | {ja.moderate_similarity_count / max(1, res.total_clusters_a) * 100:.2f}% |",
-        f"| Low Overlap (`0.0 < Jaccard < 0.5`) | {ja.low_similarity_count:,} | {ja.low_similarity_count / max(1, res.total_clusters_a) * 100:.2f}% |",
-        f"| No Overlap (`Jaccard = 0.0`) | {ja.no_match_count:,} | {ja.no_match_count / max(1, res.total_clusters_a) * 100:.2f}% |",
-        f"| **Mean Jaccard** | **{ja.mean_jaccard:.4f}** | - |",
-        f"| **Median Jaccard** | **{ja.median_jaccard:.4f}** | - |",
+        *_jaccard_table(ja, res.total_clusters_a),
         "",
         f"### {res.name_b} compared against {res.name_a}",
         "",
-        "| Jaccard Similarity Range | Count | Percentage |",
-        "| :--- | :--- | :--- |",
-        f"| Exact Match (`Jaccard = 1.0`) | {jb.exact_match_count:,} | {jb.exact_match_count / max(1, res.total_clusters_b) * 100:.2f}% |",
-        f"| High Overlap (`0.9 <= Jaccard < 1.0`) | {jb.high_similarity_count:,} | {jb.high_similarity_count / max(1, res.total_clusters_b) * 100:.2f}% |",
-        f"| Moderate Overlap (`0.5 <= Jaccard < 0.9`) | {jb.moderate_similarity_count:,} | {jb.moderate_similarity_count / max(1, res.total_clusters_b) * 100:.2f}% |",
-        f"| Low Overlap (`0.0 < Jaccard < 0.5`) | {jb.low_similarity_count:,} | {jb.low_similarity_count / max(1, res.total_clusters_b) * 100:.2f}% |",
-        f"| No Overlap (`Jaccard = 0.0`) | {jb.no_match_count:,} | {jb.no_match_count / max(1, res.total_clusters_b) * 100:.2f}% |",
-        f"| **Mean Jaccard** | **{jb.mean_jaccard:.4f}** | - |",
-        f"| **Median Jaccard** | **{jb.median_jaccard:.4f}** | - |",
+        *_jaccard_table(jb, res.total_clusters_b),
         "",
         "---",
         "",

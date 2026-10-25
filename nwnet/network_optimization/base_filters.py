@@ -73,7 +73,7 @@ def write_base_filter_from_file(
     method: str,
     min_weight: float,
 ) -> int:
-    """Filter an initial-network file and stream the result to disk without materialising it."""
+    """Filter an initial-network file and stream the result to disk without materializing it."""
     edges = _apply_base_filter(lambda: iter_initial_network(input_path), proteins, method, min_weight)
     return write_weighted_edge_stream(output_path, edges)
 

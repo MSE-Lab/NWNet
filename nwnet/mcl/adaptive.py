@@ -54,8 +54,8 @@ def genome_coverage_metrics(
 
     Returns (genome_coverage_fraction, single_copy_fraction, copy_number_ratio):
     - genome_coverage_fraction: fraction of all genomes represented in this CC.
-    - single_copy_fraction: among genomes represented in this CC, the fraction that
-      contribute exactly one protein (i.e. a clean single-copy pattern).
+    - single_copy_fraction: among genomes represented in this CC, the fractions that
+      contribute exactly one protein (i.e., a clean single-copy pattern).
     - copy_number_ratio: average number of proteins per covered genome (|nodes| / covered_genomes).
     """
     if not protein_to_genome or genome_count <= 0 or not nodes:

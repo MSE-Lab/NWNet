@@ -97,7 +97,7 @@ def extract_gene_records(
     trimmed alignments into the final supermatrix.
 
     Returns (records, skipped_cluster_ids). A cluster is skipped if any of its
-    genes cannot be found in `sequences` (e.g. sequence FASTA does not match
+    genes cannot be found in `sequences` (e.g., sequence FASTA does not match
     the orthogroup file).
     """
     records: dict[str, dict[str, str]] = {}

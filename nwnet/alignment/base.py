@@ -22,7 +22,7 @@ def subject_signature(subject_fasta: Path) -> str:
     """Content hash of a subject FASTA, used to decide whether a cached database is stale.
 
     Hashing costs microseconds per megabyte and is immune to the timestamp granularity and
-    file-copy pitfalls that an mtime comparison has, while building a database costs orders
+    file-copy pitfalls that a mtime comparison has, while building a database costs orders
     of magnitude more anyway.
     """
     digest = hashlib.sha256()

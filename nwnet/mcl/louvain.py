@@ -29,7 +29,7 @@ def require_igraph():
 def derive_seed(seed: int, nodes: set[int]) -> int:
     """Derive a component-specific seed from the global seed.
 
-    Connected components are analysed in parallel, so each one needs its own
+    Connected components are analyzed in parallel, so each one needs its own
     seed to keep the outcome independent of the scheduling order while staying
     reproducible across runs that use the same --seed.
     """

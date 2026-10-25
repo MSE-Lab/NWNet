@@ -50,7 +50,7 @@ def _align_and_trim_one(
     trimal_mode: str,
     threads: int,
 ) -> tuple[str, dict[str, str] | None, str | None]:
-    """Align + trim a single orthogroup. Returns (cluster_id, trimmed_alignment_or_None, error_or_None)."""
+    """Align and trim a single orthogroup. Returns (cluster_id, trimmed_alignment_or_None, error_or_None)."""
     raw_fasta = work_dir / f"{cluster_id}.raw.fasta"
     aligned_fasta = work_dir / f"{cluster_id}.aligned.fasta"
     trimmed_fasta = work_dir / f"{cluster_id}.trimmed.fasta"
