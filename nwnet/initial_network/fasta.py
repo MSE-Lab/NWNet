@@ -27,6 +27,15 @@ def discover_fasta_files(input_dir: Path) -> list[Path]:
     return fasta_files
 
 
+def concatenate_fasta(paths: Iterable[Path], output: Path) -> None:
+    """Concatenate FASTA files into one file. Headers must be globally unique."""
+    with output.open("w", encoding="utf-8", newline="") as handle:
+        for path in paths:
+            with path.open("r", encoding="utf-8") as source:
+                for line in source:
+                    handle.write(line)
+
+
 def parse_fasta(path: Path) -> list[tuple[str, str]]:
     records: list[tuple[str, str]] = []
     current_id: str | None = None
