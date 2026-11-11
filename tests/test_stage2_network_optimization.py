@@ -443,6 +443,29 @@ class Stage2Tests(unittest.TestCase):
         for expected, observed in zip(baseline, candidate):
             self.assertAlmostEqual(observed.weight, expected.weight)
 
+    def test_componentwise_jaccard_parallel_matches_sequential(self) -> None:
+        edges = [
+            EdgeRecord(0, 1, 1.0),
+            EdgeRecord(0, 2, 0.8),
+            EdgeRecord(1, 2, 0.7),
+            EdgeRecord(3, 4, 0.6),
+            EdgeRecord(3, 5, 0.5),
+            EdgeRecord(4, 5, 0.4),
+            EdgeRecord(6, 7, 0.9),
+        ]
+        sequential = jaccard_update_by_connected_component(
+            [EdgeRecord(e.source, e.target, e.weight) for e in edges], num_workers=1
+        )
+        parallel = jaccard_update_by_connected_component(
+            [EdgeRecord(e.source, e.target, e.weight) for e in edges], num_workers=3
+        )
+        self.assertEqual(
+            [(e.source, e.target) for e in parallel],
+            [(e.source, e.target) for e in sequential],
+        )
+        for expected, observed in zip(sequential, parallel):
+            self.assertAlmostEqual(observed.weight, expected.weight)
+
     def test_base_filter_returns_lightweight_edges(self) -> None:
         proteins = _proteins([0, 1])
         filtered = apply_base_filter(

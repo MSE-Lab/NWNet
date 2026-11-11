@@ -195,7 +195,7 @@ def run_pipeline(parameters: NetworkOptimizationParameters) -> dict[str, object]
     del base_edges, representative_edges, cc_pair_edges
     release_memory()
     log("Applying Jaccard weight update by connected component")
-    optimized_edges = jaccard_update_by_connected_component(combined_edges)
+    optimized_edges = jaccard_update_by_connected_component(combined_edges, num_workers=parameters.threads)
     del combined_edges
     optimized_edge_count = len(optimized_edges)
     optimized_weight_min = min((edge.weight for edge in optimized_edges), default=0.0)

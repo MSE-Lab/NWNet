@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import multiprocessing as mp
 from collections import deque
 
 from .graph_io import WeightedEdge
@@ -116,18 +117,35 @@ def jaccard_update_sorted_adjacency(edges: list[WeightedEdge]) -> list[WeightedE
     return edges
 
 
-def jaccard_update_by_connected_component(edges: list[WeightedEdge]) -> list[WeightedEdge]:
+# 并行 worker 通过 fork(写时复制)共享 edges, 避免把整份边表 pickle 给每个进程。
+_JACCARD_SHARED_EDGES: list[WeightedEdge] | None = None
+
+
+def jaccard_update_by_connected_component(
+    edges: list[WeightedEdge], num_workers: int = 1
+) -> list[WeightedEdge]:
     node_to_cc, cc_count = connected_component_labels(edges)
     edge_indexes_by_cc: list[list[int]] = [[] for _ in range(cc_count)]
     for edge_index, edge in enumerate(edges):
         edge_indexes_by_cc[node_to_cc[edge.source]].append(edge_index)
+    non_empty = [indexes for indexes in edge_indexes_by_cc if indexes]
 
-    for edge_indexes in edge_indexes_by_cc:
-        _jaccard_update_edge_indexes(edges, edge_indexes)
-    return edges
+    if num_workers <= 1 or len(non_empty) <= 1:
+        for edge_indexes in non_empty:
+            _apply_cc_jaccard(edges, edge_indexes)
+        return edges
+
+    return _jaccard_update_parallel(edges, non_empty, num_workers)
 
 
-def _jaccard_update_edge_indexes(edges: list[WeightedEdge], edge_indexes: list[int]) -> None:
+def _apply_cc_jaccard(edges: list[WeightedEdge], edge_indexes: list[int]) -> None:
+    for edge_index, new_edge in _compute_cc_jaccard(edges, edge_indexes):
+        edges[edge_index] = new_edge
+
+
+def _compute_cc_jaccard(
+    edges: list[WeightedEdge], edge_indexes: list[int]
+) -> list[tuple[int, WeightedEdge]]:
     adjacency: dict[int, list[int]] = {}
     for edge_index in edge_indexes:
         edge = edges[edge_index]
@@ -137,6 +155,7 @@ def _jaccard_update_edge_indexes(edges: list[WeightedEdge], edge_indexes: list[i
         neighbors.sort()
         _deduplicate_sorted_in_place(neighbors)
 
+    updated: list[tuple[int, WeightedEdge]] = []
     for edge_index in edge_indexes:
         edge = edges[edge_index]
         source_neighbors = adjacency.get(edge.source, [])
@@ -144,11 +163,42 @@ def _jaccard_update_edge_indexes(edges: list[WeightedEdge], edge_indexes: list[i
         common = _sorted_intersection_size(source_neighbors, target_neighbors)
         union_size = len(source_neighbors) + len(target_neighbors) - common
         jaccard = 0.0 if union_size <= 0 else common / union_size
-        edges[edge_index] = WeightedEdge(
-            source=edge.source,
-            target=edge.target,
-            weight=edge.weight * (1.0 + jaccard),
+        updated.append(
+            (
+                edge_index,
+                WeightedEdge(
+                    source=edge.source,
+                    target=edge.target,
+                    weight=edge.weight * (1.0 + jaccard),
+                ),
+            )
         )
+    return updated
+
+
+def _jaccard_worker(edge_indexes: list[int]) -> list[tuple[int, WeightedEdge]]:
+    assert _JACCARD_SHARED_EDGES is not None
+    return _compute_cc_jaccard(_JACCARD_SHARED_EDGES, edge_indexes)
+
+
+def _jaccard_update_parallel(
+    edges: list[WeightedEdge], non_empty: list[list[int]], num_workers: int
+) -> list[WeightedEdge]:
+    if "fork" not in mp.get_all_start_methods():
+        for edge_indexes in non_empty:
+            _apply_cc_jaccard(edges, edge_indexes)
+        return edges
+
+    global _JACCARD_SHARED_EDGES
+    _JACCARD_SHARED_EDGES = edges
+    workers = min(num_workers, len(non_empty))
+    ctx = mp.get_context("fork")
+    with ctx.Pool(processes=workers) as pool:
+        results = pool.map(_jaccard_worker, non_empty)
+    for cc_results in results:
+        for edge_index, new_edge in cc_results:
+            edges[edge_index] = new_edge
+    return edges
 
 
 def build_sorted_adjacency(edges: list[WeightedEdge]) -> dict[int, list[int]]:
