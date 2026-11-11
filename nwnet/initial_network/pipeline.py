@@ -216,8 +216,11 @@ def run_jobs(
     database_cache = prepare_subject_databases(parameters, backend, jobs)
 
     jobs_by_target = group_jobs_by_target(jobs)
+    # DIAMOND 的线程扩展性在 ~8 线程后就递减(种子生成/输出 I/O 成为瓶颈),
+    # 用 max_threads_per_job=64 会退化成 parallel_jobs=1 的完全串行, 反而更慢。
+    # 限定每个 batch 最多 8 线程, 让 choose_thread_layout 保留 job 级并行。
     batch_layout = choose_thread_layout(
-        parameters.threads, len(jobs_by_target), max_threads_per_job=parameters.threads
+        parameters.threads, len(jobs_by_target), max_threads_per_job=8
     )
     log(
         "Batched alignment layout: "
