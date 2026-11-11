@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gc
 import multiprocessing as mp
 from collections import deque
 
@@ -176,9 +177,11 @@ def _compute_cc_jaccard(
     return updated
 
 
-def _jaccard_worker(edge_indexes: list[int]) -> list[tuple[int, WeightedEdge]]:
+def _jaccard_worker(edge_indexes: list[int]) -> tuple[list[int], list[float]]:
+    # 只回传 (索引, 权重), 避免 pickle 大量 WeightedEdge 对象。
     assert _JACCARD_SHARED_EDGES is not None
-    return _compute_cc_jaccard(_JACCARD_SHARED_EDGES, edge_indexes)
+    updated = _compute_cc_jaccard(_JACCARD_SHARED_EDGES, edge_indexes)
+    return [i for i, _ in updated], [e.weight for _, e in updated]
 
 
 def _jaccard_update_parallel(
@@ -192,12 +195,23 @@ def _jaccard_update_parallel(
     global _JACCARD_SHARED_EDGES
     _JACCARD_SHARED_EDGES = edges
     workers = min(num_workers, len(non_empty))
+    # 大分量优先 + chunksize=1, 避免大小悬殊的任务被打包到同一 worker。
+    ordered = sorted(non_empty, key=len, reverse=True)
     ctx = mp.get_context("fork")
-    with ctx.Pool(processes=workers) as pool:
-        results = pool.map(_jaccard_worker, non_empty)
-    for cc_results in results:
-        for edge_index, new_edge in cc_results:
-            edges[edge_index] = new_edge
+    # 冻结 gc, 减少 fork 后 GC 遍历对象导致的写时复制内存膨胀。
+    gc.collect()
+    gc.freeze()
+    try:
+        with ctx.Pool(processes=workers) as pool:
+            for indexes, weights in pool.imap_unordered(_jaccard_worker, ordered, chunksize=1):
+                for edge_index, weight in zip(indexes, weights):
+                    edge = edges[edge_index]
+                    edges[edge_index] = WeightedEdge(
+                        source=edge.source, target=edge.target, weight=weight
+                    )
+    finally:
+        gc.unfreeze()
+        _JACCARD_SHARED_EDGES = None
     return edges
 
 
