@@ -4,6 +4,9 @@ from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import warnings
+
+import numpy as np
 
 from nwnet.alignment.hits import iter_hits
 from nwnet.core.progress import log
@@ -74,6 +77,9 @@ def write_base_filter_from_file(
     min_weight: float,
 ) -> int:
     """Filter an initial-network file and stream the result to disk without materializing it."""
+    if method == "RBH":
+        _ensure_global_rbh_allowed(proteins)
+        return _write_rbh_filter_vectorized(input_path, output_path, proteins)
     edges = _apply_base_filter(lambda: iter_initial_network(input_path), proteins, method, min_weight)
     return write_weighted_edge_stream(output_path, edges)
 
@@ -166,6 +172,117 @@ def _filter_rbh(edge_source: EdgeSource, proteins: dict[int, ProteinInfo]) -> It
         if _is_reciprocal_best(edge, genome_by_protein, directed_hits):
             _record_undirected_best(edge, retained_best)
     return retained_best.values()
+
+
+RBH_READ_CHUNK_ROWS = 4_000_000
+
+
+def _read_edge_arrays(path: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Read source, target and weight columns of an initial network into numpy arrays."""
+    with path.open("r", encoding="utf-8") as handle:
+        header = handle.readline().rstrip("\n").split("\t")
+        required = ["source_protein_index", "target_protein_index", "weight"]
+        missing = [field for field in required if field not in header]
+        if missing:
+            raise ValueError(f"Missing fields in {path}: {', '.join(missing)}")
+        columns = tuple(header.index(field) for field in required)
+        sources: list[np.ndarray] = []
+        targets: list[np.ndarray] = []
+        weights: list[np.ndarray] = []
+        while True:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                chunk = np.loadtxt(
+                    handle,
+                    delimiter="\t",
+                    usecols=columns,
+                    dtype=np.float64,
+                    ndmin=2,
+                    max_rows=RBH_READ_CHUNK_ROWS,
+                )
+            if chunk.shape[0] == 0:
+                break
+            sources.append(chunk[:, 0].astype(np.int64))
+            targets.append(chunk[:, 1].astype(np.int64))
+            weights.append(np.ascontiguousarray(chunk[:, 2]))
+    if not sources:
+        empty = np.zeros(0, dtype=np.int64)
+        return empty, empty.copy(), np.zeros(0, dtype=np.float64)
+    return np.concatenate(sources), np.concatenate(targets), np.concatenate(weights)
+
+
+def rbh_filter_arrays(
+    source: np.ndarray,
+    target: np.ndarray,
+    weight: np.ndarray,
+    genome_of: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Vectorized equivalent of _filter_rbh; returns undirected (source, target, weight) arrays.
+
+    Same semantics as the dict-based filter: the best hit is tracked per (query, target genome),
+    all hits tied at the maximum weight count as best, an edge is kept when both directions are
+    best hits, and the kept edges are deduplicated per undirected pair keeping the largest weight
+    (output ordered by first appearance of each pair).
+    """
+    count = source.shape[0]
+    if count == 0:
+        return source, target, weight
+    group_key = (source << 32) | genome_of[target]
+    order = np.argsort(group_key, kind="stable")
+    sorted_keys = group_key[order]
+    sorted_weights = weight[order]
+    starts = np.flatnonzero(np.concatenate(([True], sorted_keys[1:] != sorted_keys[:-1])))
+    group_max = np.maximum.reduceat(sorted_weights, starts)
+    group_sizes = np.diff(np.concatenate((starts, [count])))
+    is_best_sorted = sorted_weights == np.repeat(group_max, group_sizes)
+    best_idx = order[is_best_sorted]
+    del order, sorted_keys, sorted_weights, is_best_sorted, group_key
+
+    best_pairs = np.unique((source[best_idx] << 32) | target[best_idx])
+    reverse = (target[best_idx] << 32) | source[best_idx]
+    position = np.searchsorted(best_pairs, reverse)
+    position[position >= best_pairs.shape[0]] = best_pairs.shape[0] - 1
+    reciprocal = best_pairs[position] == reverse
+    keep = np.sort(best_idx[reciprocal])
+    keep = keep[source[keep] != target[keep]]
+    if keep.shape[0] == 0:
+        return source[:0], target[:0], weight[:0]
+
+    low = np.minimum(source[keep], target[keep])
+    high = np.maximum(source[keep], target[keep])
+    pair_key = (low << 32) | high
+    pair_order = np.argsort(pair_key, kind="stable")
+    sorted_pairs = pair_key[pair_order]
+    pair_starts = np.flatnonzero(np.concatenate(([True], sorted_pairs[1:] != sorted_pairs[:-1])))
+    pair_max = np.maximum.reduceat(weight[keep][pair_order], pair_starts)
+    first_position = pair_order[pair_starts]
+    emit_order = np.argsort(first_position, kind="stable")
+    first_position = first_position[emit_order]
+    return low[first_position], high[first_position], pair_max[emit_order]
+
+
+def _write_rbh_filter_vectorized(input_path: Path, output_path: Path, proteins: dict[int, ProteinInfo]) -> int:
+    source, target, weight = _read_edge_arrays(input_path)
+    genome_of = np.full(max(proteins) + 1 if proteins else 1, -1, dtype=np.int64)
+    for index, protein in proteins.items():
+        genome_of[index] = protein.genome_index
+    low, high, kept_weight = rbh_filter_arrays(source, target, weight, genome_of)
+    del source, target, weight
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    chunk = 500_000
+    with output_path.open("w", encoding="utf-8", newline="") as handle:
+        handle.write("source_protein_index\ttarget_protein_index\tweight\n")
+        for begin in range(0, low.shape[0], chunk):
+            end = begin + chunk
+            handle.write(
+                "".join(
+                    f"{a}\t{b}\t{w:.6g}\n"
+                    for a, b, w in zip(
+                        low[begin:end].tolist(), high[begin:end].tolist(), kept_weight[begin:end].tolist()
+                    )
+                )
+            )
+    return int(low.shape[0])
 
 
 def _filter_gbr(edge_source: EdgeSource, proteins: dict[int, ProteinInfo]) -> Iterable[WeightedEdge]:
