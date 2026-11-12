@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import shutil
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
@@ -11,7 +10,7 @@ from nwnet.core.memory import release_memory
 from nwnet.core.models import AlignmentHit, GenomeRecord, ProteinRecord
 from nwnet.core.progress import log, progress_bar, stage
 from nwnet.core.scheduler import choose_thread_layout
-from nwnet.initial_network.fasta import build_records, concatenate_fasta, discover_fasta_files
+from nwnet.initial_network.fasta import build_records, discover_fasta_files
 from nwnet.initial_network.jobs import (
     ComparisonJob,
     is_job_complete,
@@ -209,38 +208,21 @@ def run_jobs(
     parallel_jobs: int,
     alignment_parameters: dict[str, object],
 ) -> None:
-    # 方案 A: 按 subject 基因组批量 —— 每个 target 把它的所有 source 邻居拼成一个 query,
-    # 跑一次多线程 DIAMOND, 而不是逐对单线程。threads_per_job/parallel_jobs 由 batch_layout 重算。
-    del threads_per_job, parallel_jobs
     protein_by_id = protein_lookup(proteins)
     database_cache = prepare_subject_databases(parameters, backend, jobs)
-
-    jobs_by_target = group_jobs_by_target(jobs)
-    # DIAMOND 的线程扩展性在 ~8 线程后就递减(种子生成/输出 I/O 成为瓶颈),
-    # 用 max_threads_per_job=64 会退化成 parallel_jobs=1 的完全串行, 反而更慢。
-    # 限定每个 batch 最多 8 线程, 让 choose_thread_layout 保留 job 级并行。
-    batch_layout = choose_thread_layout(
-        parameters.threads, len(jobs_by_target), max_threads_per_job=8
-    )
-    log(
-        "Batched alignment layout: "
-        f"targets={len(jobs_by_target)}, parallel_jobs={batch_layout.parallel_jobs}, "
-        f"threads_per_job={batch_layout.threads_per_job}, used_threads={batch_layout.used_threads}"
-    )
-
-    with ThreadPoolExecutor(max_workers=batch_layout.parallel_jobs) as executor:
+    with ThreadPoolExecutor(max_workers=parallel_jobs) as executor:
         futures = [
             executor.submit(
-                run_one_target_batch,
+                run_one_job,
                 parameters.output_dir / "alignments",
-                target_jobs,
+                job,
                 backend,
                 protein_by_id,
-                batch_layout.threads_per_job,
+                threads_per_job,
                 alignment_parameters,
                 database_cache,
             )
-            for target_jobs in jobs_by_target.values()
+            for job in jobs
         ]
         completed = 0
         total = len(futures)
@@ -250,52 +232,38 @@ def run_jobs(
             progress_bar("Genome-pair alignment", completed, total)
 
 
-def group_jobs_by_target(jobs: list[ComparisonJob]) -> dict[int, list[ComparisonJob]]:
-    grouped: dict[int, list[ComparisonJob]] = {}
-    for job in jobs:
-        grouped.setdefault(job.target.genome_index, []).append(job)
-    return grouped
-
-
-def run_one_target_batch(
+def run_one_job(
     alignments_dir: Path,
-    target_jobs: list[ComparisonJob],
+    job: ComparisonJob,
     backend: SearchBackend,
     protein_by_id: dict[str, ProteinRecord],
     threads: int,
     parameters: dict[str, object],
     database_cache: dict[int, Path],
 ) -> None:
-    target = target_jobs[0].target
+    path = job_dir(alignments_dir, job)
+    ensure_dir(path)
     started_at = utc_now()
-    batch_dir = alignments_dir / "_batches" / f"target_{target.genome_index}"
     try:
-        # 拼接该 target 的所有 source 邻居成一个 query(FASTA 头全局唯一, 拼接安全)。
-        sources = {job.source.genome_index: job.source for job in target_jobs}.values()
-        ensure_dir(batch_dir)
-        query_fasta = batch_dir / "query.faa"
-        concatenate_fasta([source.fasta_path for source in sources], query_fasta)
-
-        raw_hits_path = batch_dir / "raw_hits.tsv"
-        if target.genome_index in database_cache:
+        raw_hits_path = path / "raw_hits.tsv"
+        if job.target.genome_index in database_cache:
             raw_hits = backend.search_prebuilt(
-                query_fasta,
-                target.fasta_path,
-                database_cache[target.genome_index],
+                job.source.fasta_path,
+                job.target.fasta_path,
+                database_cache[job.target.genome_index],
                 raw_hits_path,
                 threads=threads,
                 evalue=float(parameters["max_evalue"]),
             )
         else:
             raw_hits = backend.search(
-                query_fasta,
-                target.fasta_path,
-                batch_dir,
+                job.source.fasta_path,
+                job.target.fasta_path,
+                path,
                 threads=threads,
                 evalue=float(parameters["max_evalue"]),
             )
-
-        all_hits = parse_backend_hits(
+        hits = parse_backend_hits(
             raw_hits,
             protein_by_id,
             min_identity=float(parameters["min_identity"]),
@@ -303,25 +271,13 @@ def run_one_target_batch(
             max_evalue=float(parameters["max_evalue"]),
             weighting=str(parameters["weighting"]),
         )
-        hits_by_source: dict[int, list[AlignmentHit]] = {}
-        for hit in all_hits:
-            hits_by_source.setdefault(hit.query_genome_index, []).append(hit)
-
-        for job in target_jobs:
-            path = job_dir(alignments_dir, job)
-            ensure_dir(path)
-            source_hits = hits_by_source.get(job.source.genome_index, [])
-            tmp_hits = path / "hits.tmp.tsv"
-            write_hits(tmp_hits, source_hits)
-            atomic_replace(tmp_hits, path / "hits.tsv")
-            write_done_status(path, job, backend.name, parameters, started_at, len(source_hits))
+        tmp_hits = path / "hits.tmp.tsv"
+        write_hits(tmp_hits, hits)
+        atomic_replace(tmp_hits, path / "hits.tsv")
+        write_done_status(path, job, backend.name, parameters, started_at, len(hits))
     except Exception as exc:
-        for job in target_jobs:
-            write_failed_status(job_dir(alignments_dir, job), job, backend.name, parameters, started_at, str(exc))
+        write_failed_status(path, job, backend.name, parameters, started_at, str(exc))
         raise
-    finally:
-        # 拼接 query 和 raw_hits 是中间产物, 解析完即删, 省磁盘。
-        shutil.rmtree(batch_dir, ignore_errors=True)
 
 
 def prepare_subject_databases(
