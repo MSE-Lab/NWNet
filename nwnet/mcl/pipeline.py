@@ -28,6 +28,8 @@ from .louvain import density, require_igraph
 from .mcl_runner import run_mcl_from_abc
 from .refinement import MergeRecord, refine_subclusters, write_merge_records
 
+MCL_MAX_THREADS_PER_JOB = 4
+
 
 @dataclass(slots=True)
 class AdaptiveGraphScan:
@@ -185,7 +187,7 @@ def run_adaptive_pipeline(parameters: MclParameters) -> dict[str, object]:
             if parameters.force or not is_job_complete(job_dir(jobs_dir, decision.cc_id), job=job)
         ]
         log(f"Adaptive MCL pending jobs: {len(pending)}/{len(runnable)}")
-        layout = choose_thread_layout(parameters.threads, len(pending), max_threads_per_job=parameters.threads)
+        layout = choose_thread_layout(parameters.threads, len(pending), max_threads_per_job=MCL_MAX_THREADS_PER_JOB)
         if layout.parallel_jobs:
             log(
                 "Adaptive MCL thread layout: "
@@ -259,7 +261,7 @@ def run_adaptive_pipeline(parameters: MclParameters) -> dict[str, object]:
             "post_mcl_refinement": parameters.post_mcl_refinement,
             "post_mcl_min_connectivity": parameters.post_mcl_min_connectivity,
             "post_mcl_min_genome_jaccard": parameters.post_mcl_min_genome_jaccard,
-            "mcl_max_threads_per_job": parameters.threads,
+            "mcl_max_threads_per_job": MCL_MAX_THREADS_PER_JOB,
         },
     )
     write_adaptive_cc_metrics(metrics_dir / "adaptive_cc_metrics.tsv", decisions)
