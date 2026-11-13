@@ -559,6 +559,9 @@ def prepare_cc_fastas(
     return fasta_by_cc
 
 
+CC_DB_BUILD_WORKERS = 16
+
+
 def prepare_cc_databases(
     parameters: NetworkOptimizationParameters,
     backend: SearchBackend,
@@ -581,9 +584,19 @@ def prepare_cc_databases(
         log(f"Reusing cached {backend.name} CC databases: {len(subject_cc_ids)}")
         return db_by_cc
     log(f"Preparing cached {backend.name} CC databases: missing={len(missing)}, total={len(subject_cc_ids)}")
-    for completed, cc_id in enumerate(missing, start=1):
-        backend.ensure_database(cc_fastas[cc_id], db_by_cc[cc_id], signature=signatures[cc_id], force=True)
-        progress_bar(f"Prepare {backend.name} CC DB", completed, len(missing))
+    # Build the largest databases first so the pool does not end on a long straggler.
+    missing.sort(key=lambda cc_id: -cc_fastas[cc_id].stat().st_size)
+    workers = max(1, min(CC_DB_BUILD_WORKERS, getattr(parameters, "threads", 1) or 1, len(missing)))
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        futures = [
+            executor.submit(
+                backend.ensure_database, cc_fastas[cc_id], db_by_cc[cc_id], signature=signatures[cc_id], force=True
+            )
+            for cc_id in missing
+        ]
+        for completed, future in enumerate(as_completed(futures), start=1):
+            future.result()
+            progress_bar(f"Prepare {backend.name} CC DB", completed, len(missing))
     return db_by_cc
 
 

@@ -149,6 +149,7 @@ def run_adaptive_pipeline(parameters: MclParameters) -> dict[str, object]:
             large_jobs.append((cc_id, component, cc_edge_path(edge_dir, cc_id), edge_count))
 
     if large_jobs:
+        large_jobs.sort(key=lambda job: (-job[3], job[0]))
         max_workers = min(max(1, parameters.threads), len(large_jobs))
         log(f"Running Louvain decisions: pending={len(large_jobs)}, parallel_jobs={max_workers}")
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
