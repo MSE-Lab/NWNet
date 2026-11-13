@@ -38,11 +38,46 @@ JOB_BASED_RBH_GENOME_THRESHOLD = 500
 GBR_NO_RBH_EPSILON = 1e-12
 
 
-def deduplicate_undirected_edges(edges: Iterable[WeightedEdge]) -> list[WeightedEdge]:
+def deduplicate_undirected_edges_reference(edges: Iterable[WeightedEdge]) -> list[WeightedEdge]:
     best: dict[int, WeightedEdge] = {}
     for edge in edges:
         _record_undirected_best(edge, best)
     return list(best.values())
+
+
+def deduplicate_undirected_edges(edges: Iterable[WeightedEdge]) -> list[WeightedEdge]:
+    """Drop self-loops and keep the largest weight per undirected pair, ordered by first appearance."""
+    if not isinstance(edges, list):
+        edges = list(edges)
+    count = len(edges)
+    if count == 0:
+        return []
+    source = np.fromiter((edge.source for edge in edges), dtype=np.int64, count=count)
+    target = np.fromiter((edge.target for edge in edges), dtype=np.int64, count=count)
+    weight = np.fromiter((edge.weight for edge in edges), dtype=np.float64, count=count)
+    del edges
+    low, high, best = dedupe_undirected_arrays(source, target, weight)
+    return [WeightedEdge(a, b, w) for a, b, w in zip(low.tolist(), high.tolist(), best.tolist())]
+
+
+def dedupe_undirected_arrays(
+    source: np.ndarray, target: np.ndarray, weight: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    keep = np.flatnonzero(source != target)
+    if keep.shape[0] == 0:
+        return source[:0], target[:0], weight[:0]
+    low = np.minimum(source[keep], target[keep])
+    high = np.maximum(source[keep], target[keep])
+    kept_weight = weight[keep]
+    pair_key = (low << 32) | high
+    order = np.argsort(pair_key, kind="stable")
+    sorted_keys = pair_key[order]
+    starts = np.flatnonzero(np.concatenate(([True], sorted_keys[1:] != sorted_keys[:-1])))
+    pair_max = np.maximum.reduceat(kept_weight[order], starts)
+    first_position = order[starts]
+    emit = np.argsort(first_position, kind="stable")
+    first_position = first_position[emit]
+    return low[first_position], high[first_position], pair_max[emit]
 
 
 def deduplicate_detailed_undirected_edges(edges: Iterable[EdgeRecord]) -> list[EdgeRecord]:

@@ -195,7 +195,7 @@ def run_pipeline(parameters: NetworkOptimizationParameters) -> dict[str, object]
         )
         representative_edges = apply_weight_discount(representative_edges, parameters.cross_cc_weight_discount)
         cc_pair_edges = apply_weight_discount(cc_pair_edges, parameters.cross_cc_weight_discount)
-    combined_edges = deduplicate_undirected_edges(chain_edges(base_edges, representative_edges, cc_pair_edges))
+    combined_edges = deduplicate_undirected_edges(list(chain_edges(base_edges, representative_edges, cc_pair_edges)))
     del base_edges, representative_edges, cc_pair_edges
     release_memory()
     log("Applying Jaccard weight update by connected component")
@@ -724,7 +724,23 @@ def write_metrics(
 
 
 def apply_weight_discount(edges: list[EdgeRecord], factor: float) -> list[EdgeRecord]:
-    return [replace(edge, weight=edge.weight * factor) for edge in edges]
+    result = []
+    for edge in edges:
+        if isinstance(edge, EdgeRecord):
+            result.append(
+                EdgeRecord(
+                    edge.source,
+                    edge.target,
+                    edge.weight * factor,
+                    edge.identity,
+                    edge.coverage,
+                    edge.evalue,
+                    edge.bitscore,
+                )
+            )
+        else:
+            result.append(WeightedEdge(edge.source, edge.target, edge.weight * factor))
+    return result
 
 
 def chain_edges(*edge_groups: list[WeightedEdge]):
