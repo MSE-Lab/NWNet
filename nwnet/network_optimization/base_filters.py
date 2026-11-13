@@ -115,6 +115,8 @@ def write_base_filter_from_file(
     if method == "RBH":
         _ensure_global_rbh_allowed(proteins)
         return _write_rbh_filter_vectorized(input_path, output_path, proteins)
+    if method in ("cutoff", "GBR"):
+        return _write_filter_vectorized(input_path, output_path, proteins, method, min_weight)
     edges = _apply_base_filter(lambda: iter_initial_network(input_path), proteins, method, min_weight)
     return write_weighted_edge_stream(output_path, edges)
 
@@ -265,13 +267,14 @@ def rbh_filter_arrays(
     return low[first_position], high[first_position], pair_max[emit_order]
 
 
-def _write_rbh_filter_vectorized(input_path: Path, output_path: Path, proteins: dict[int, ProteinInfo]) -> int:
-    source, target, weight = _read_edge_arrays(input_path)
+def _genome_array(proteins: dict[int, ProteinInfo]) -> np.ndarray:
     genome_of = np.full(max(proteins) + 1 if proteins else 1, -1, dtype=np.int64)
     for index, protein in proteins.items():
         genome_of[index] = protein.genome_index
-    low, high, kept_weight = rbh_filter_arrays(source, target, weight, genome_of)
-    del source, target, weight
+    return genome_of
+
+
+def _write_edge_arrays(output_path: Path, low: np.ndarray, high: np.ndarray, weight: np.ndarray) -> int:
     output_path.parent.mkdir(parents=True, exist_ok=True)
     chunk = 500_000
     with output_path.open("w", encoding="utf-8", newline="") as handle:
@@ -281,12 +284,83 @@ def _write_rbh_filter_vectorized(input_path: Path, output_path: Path, proteins: 
             handle.write(
                 "".join(
                     f"{a}\t{b}\t{w:.6g}\n"
-                    for a, b, w in zip(
-                        low[begin:end].tolist(), high[begin:end].tolist(), kept_weight[begin:end].tolist()
-                    )
+                    for a, b, w in zip(low[begin:end].tolist(), high[begin:end].tolist(), weight[begin:end].tolist())
                 )
             )
     return int(low.shape[0])
+
+
+def _write_rbh_filter_vectorized(input_path: Path, output_path: Path, proteins: dict[int, ProteinInfo]) -> int:
+    source, target, weight = _read_edge_arrays(input_path)
+    low, high, kept_weight = rbh_filter_arrays(source, target, weight, _genome_array(proteins))
+    del source, target, weight
+    return _write_edge_arrays(output_path, low, high, kept_weight)
+
+
+def _write_filter_vectorized(
+    input_path: Path, output_path: Path, proteins: dict[int, ProteinInfo], method: str, min_weight: float
+) -> int:
+    source, target, weight = _read_edge_arrays(input_path)
+    if method == "cutoff":
+        keep = weight >= min_weight
+        low, high, kept_weight = dedupe_undirected_arrays(source[keep], target[keep], weight[keep])
+    else:
+        low, high, kept_weight = gbr_filter_arrays(source, target, weight, _genome_array(proteins))
+    del source, target, weight
+    return _write_edge_arrays(output_path, low, high, kept_weight)
+
+
+def _group_reduce(keys: np.ndarray, values: np.ndarray, ufunc: np.ufunc) -> tuple[np.ndarray, np.ndarray]:
+    order = np.argsort(keys, kind="stable")
+    sorted_keys = keys[order]
+    starts = np.flatnonzero(np.concatenate(([True], sorted_keys[1:] != sorted_keys[:-1])))
+    return sorted_keys[starts], ufunc.reduceat(values[order], starts)
+
+
+def _reciprocal_best_mask(
+    source: np.ndarray, target: np.ndarray, weight: np.ndarray, genome_of: np.ndarray
+) -> np.ndarray:
+    """Boolean mask of edges that are best hits (ties included) in both directions."""
+    group_key = (source << 32) | genome_of[target]
+    order = np.argsort(group_key, kind="stable")
+    sorted_keys = group_key[order]
+    sorted_weights = weight[order]
+    starts = np.flatnonzero(np.concatenate(([True], sorted_keys[1:] != sorted_keys[:-1])))
+    group_max = np.maximum.reduceat(sorted_weights, starts)
+    group_sizes = np.diff(np.concatenate((starts, [source.shape[0]])))
+    best_idx = order[sorted_weights == np.repeat(group_max, group_sizes)]
+    best_pairs = np.unique((source[best_idx] << 32) | target[best_idx])
+    reverse = (target[best_idx] << 32) | source[best_idx]
+    position = np.searchsorted(best_pairs, reverse)
+    position[position >= best_pairs.shape[0]] = best_pairs.shape[0] - 1
+    # Reciprocity is a property of the (source, target) pair: a weaker duplicate edge of a
+    # reciprocal pair counts as reciprocal too, exactly like the dict-based filter.
+    reciprocal_pairs = np.unique((source[best_idx] << 32)[best_pairs[position] == reverse] | target[best_idx][best_pairs[position] == reverse])
+    if reciprocal_pairs.shape[0] == 0:
+        return np.zeros(source.shape[0], dtype=bool)
+    edge_pairs = (source << 32) | target
+    spot = np.minimum(np.searchsorted(reciprocal_pairs, edge_pairs), reciprocal_pairs.shape[0] - 1)
+    return reciprocal_pairs[spot] == edge_pairs
+
+
+def gbr_filter_arrays(
+    source: np.ndarray, target: np.ndarray, weight: np.ndarray, genome_of: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Vectorized equivalent of _filter_gbr; returns undirected (source, target, weight) arrays."""
+    cross = (source != target) & (genome_of[source] != genome_of[target])
+    s, t, w = source[cross], target[cross], weight[cross]
+    if s.shape[0] == 0:
+        return s, t, w
+    reciprocal = _reciprocal_best_mask(s, t, w, genome_of)
+    max_sources, max_out = _group_reduce(s, w, np.maximum)
+    threshold = max_out[np.searchsorted(max_sources, s)] + GBR_NO_RBH_EPSILON
+    if reciprocal.any():
+        min_sources, min_rbh = _group_reduce(s[reciprocal], w[reciprocal], np.minimum)
+        position = np.minimum(np.searchsorted(min_sources, s), min_sources.shape[0] - 1)
+        has = min_sources[position] == s
+        threshold = np.where(has, min_rbh[position], threshold)
+    keep = w >= threshold
+    return dedupe_undirected_arrays(s[keep], t[keep], w[keep])
 
 
 def _filter_gbr(edge_source: EdgeSource, proteins: dict[int, ProteinInfo]) -> Iterable[WeightedEdge]:
