@@ -1,10 +1,12 @@
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
+import multiprocessing as mp
 from pathlib import Path
+import shutil
 
 from nwnet.alignment import SearchBackend, get_backend
-from nwnet.alignment.hits import iter_hits, parse_backend_hits, write_hits
+from nwnet.alignment.hits import HitFormatError, parse_backend_hits, write_hits
 from nwnet.core.io_utils import atomic_replace, ensure_dir, write_tsv
 from nwnet.core.memory import release_memory
 from nwnet.core.models import AlignmentHit, GenomeRecord, ProteinRecord
@@ -120,6 +122,7 @@ def run_pipeline(parameters: InitialNetworkParameters) -> dict[str, object]:
         parameters.align_method,
         alignment_parameters,
         include_makeup=parameters.unassigned_makeup,
+        workers=max(1, layout.parallel_jobs * layout.threads_per_job),
     )
     write_job_manifest(
         parameters.output_dir,
@@ -311,46 +314,109 @@ def write_initial_network_from_completed_hits(
     align_method: str,
     alignment_parameters: dict[str, object],
     include_makeup: bool = True,
+    workers: int = 1,
 ) -> int:
     path = output_dir / "initial_network" / "initial_protein_network.tsv"
     ensure_dir(path.parent)
+    hit_paths: list[Path] = []
+    for job in jobs:
+        job_path = job_dir(alignments_dir, job)
+        if not is_job_complete(job_path, job=job, align_method=align_method, parameters=alignment_parameters):
+            continue
+        hit_paths.append(job_path / "hits.tsv")
+    if include_makeup:
+        makeup_hits_path = alignments_dir / "unassigned_makeup" / "hits.tsv"
+        if makeup_hits_path.exists():
+            hit_paths.append(makeup_hits_path)
+
     count = 0
     with path.open("w", encoding="utf-8", newline="") as handle:
-        handle.write(
-            "\t".join(
-                ["source_protein_index", "target_protein_index", "weight", "identity", "coverage", "evalue", "bitscore"]
-            )
-            + "\n"
-        )
-        for job in jobs:
-            job_path = job_dir(alignments_dir, job)
-            if not is_job_complete(job_path, job=job, align_method=align_method, parameters=alignment_parameters):
+        handle.write("\t".join(NETWORK_FIELDS) + "\n")
+        if workers > 1 and len(hit_paths) > 1 and "fork" in mp.get_all_start_methods():
+            part_dir = path.parent / "network_parts"
+            if part_dir.exists():
+                shutil.rmtree(part_dir)
+            part_dir.mkdir()
+            try:
+                part_paths = [part_dir / f"{index}.tsv" for index in range(len(hit_paths))]
+                with ProcessPoolExecutor(max_workers=workers, mp_context=mp.get_context("fork")) as executor:
+                    counts = list(executor.map(_hits_to_network_file, hit_paths, part_paths, chunksize=8))
+                handle.flush()
+                with path.open("ab") as binary:
+                    for part_path in part_paths:
+                        with part_path.open("rb") as part:
+                            shutil.copyfileobj(part, binary, 1 << 24)
+                count = sum(counts)
+            finally:
+                shutil.rmtree(part_dir, ignore_errors=True)
+        else:
+            for hits_path in hit_paths:
+                count += _write_network_rows(handle, hits_path)
+    return count
+
+
+NETWORK_FIELDS = [
+    "source_protein_index",
+    "target_protein_index",
+    "weight",
+    "identity",
+    "coverage",
+    "evalue",
+    "bitscore",
+]
+_HIT_FIELDS = [
+    "query_protein_index",
+    "subject_protein_index",
+    "weight",
+    "identity",
+    "coverage",
+    "evalue",
+    "bitscore",
+]
+
+
+def _network_lines(hits_path: Path):
+    """Yield initial-network rows for a hits file by selecting columns as text.
+
+    hits.tsv numbers are already written with the same ``.6g`` format used in the network
+    file, so no numeric round trip is needed.
+    """
+    with hits_path.open("r", encoding="utf-8") as handle:
+        header_line = handle.readline()
+        if not header_line.strip():
+            return
+        header = header_line.rstrip("\n").split("\t")
+        required = _HIT_FIELDS + ["query_genome_index", "subject_genome_index"]
+        missing = [field for field in required if field not in header]
+        if missing:
+            raise HitFormatError(f"Missing fields in {hits_path}: {', '.join(missing)}")
+        columns = [header.index(field) for field in _HIT_FIELDS]
+        width = len(header)
+        for line_number, raw_line in enumerate(handle, start=2):
+            if not raw_line.strip():
                 continue
-            count += _write_network_rows(handle, job_path / "hits.tsv")
-        if include_makeup:
-            makeup_hits_path = alignments_dir / "unassigned_makeup" / "hits.tsv"
-            if makeup_hits_path.exists():
-                count += _write_network_rows(handle, makeup_hits_path)
+            fields = raw_line.rstrip("\n").split("\t")
+            if len(fields) < width:
+                raise HitFormatError(
+                    f"{hits_path}:{line_number} has {len(fields)} column(s) but the header declares "
+                    f"{width}; the file is probably truncated."
+                )
+            yield "\t".join([fields[column] for column in columns]) + "\n"
+
+
+def _hits_to_network_file(hits_path: Path, out_path: Path) -> int:
+    count = 0
+    with out_path.open("w", encoding="utf-8", newline="") as handle:
+        for line in _network_lines(hits_path):
+            handle.write(line)
+            count += 1
     return count
 
 
 def _write_network_rows(handle, hits_path: Path) -> int:
     count = 0
-    for hit in iter_hits(hits_path):
-        handle.write(
-            "\t".join(
-                [
-                    str(hit.query_protein_index),
-                    str(hit.subject_protein_index),
-                    f"{hit.weight:.6g}",
-                    f"{hit.identity:.6g}",
-                    f"{hit.coverage:.6g}",
-                    f"{hit.evalue:.6g}",
-                    f"{hit.bitscore:.6g}",
-                ]
-            )
-            + "\n"
-        )
+    for line in _network_lines(hits_path):
+        handle.write(line)
         count += 1
     return count
 

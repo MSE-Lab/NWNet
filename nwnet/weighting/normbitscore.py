@@ -12,6 +12,7 @@ See docs/reports/nwnet-normalized-bitscore-dev-plan.zh.md for the full specifica
 from __future__ import annotations
 
 import math
+import warnings
 from collections import defaultdict
 from pathlib import Path
 from typing import Iterable
@@ -165,7 +166,7 @@ def load_protein_lengths(sequence_fasta: Path) -> dict[int, int]:
     return lengths
 
 
-def fit_and_rewrite_initial_network(
+def _fit_and_rewrite_initial_network_legacy(
     network_path: Path,
     genome_by_protein_index: dict[int, int],
     length_by_protein_index: dict[int, int],
@@ -262,3 +263,214 @@ def load_normalization_params(params_path: Path) -> tuple[dict[tuple[int, int], 
         ab_by_pair[(int(source_str), int(target_str))] = (float(value[0]), float(value[1]))
     fallback = (float(data.get("fallback_a", DEFAULT_FALLBACK[0])), float(data.get("fallback_b", DEFAULT_FALLBACK[1])))
     return ab_by_pair, fallback
+
+
+FAST_READ_CHUNK_ROWS = 4_000_000
+
+
+def fit_pair_arrays(
+    lf: np.ndarray,
+    score: np.ndarray,
+    min_hits: int = DEFAULT_MIN_HITS,
+    percentile: float = DEFAULT_PERCENTILE,
+    fallback: tuple[float, float] = DEFAULT_FALLBACK,
+) -> tuple[float, float, bool]:
+    """Array version of fit_pair (same filtering, binning and polyfit), rows in file order."""
+    usable = (lf > 0) & (score > 0)
+    lf = lf[usable]
+    score = score[usable]
+    n = lf.shape[0]
+    if n < min_hits:
+        return fallback[0], fallback[1], True
+    if n >= 100:
+        if n > 5000:
+            bin_size = 1000
+        elif n > 1000:
+            bin_size = 200
+        else:
+            bin_size = 20
+        order = np.argsort(lf, kind="stable")
+        lf = lf[order]
+        score = score[order]
+        keep = np.zeros(n, dtype=bool)
+        for start in range(0, n, bin_size):
+            bin_scores = score[start : start + bin_size]
+            threshold = float(np.percentile(bin_scores, percentile))
+            keep[start : start + bin_size] = bin_scores >= threshold
+        lf = lf[keep]
+        score = score[keep]
+    if lf.shape[0] < 2:
+        return fallback[0], fallback[1], True
+    try:
+        a, b = np.polyfit(np.log10(lf), np.log10(score), deg=1)
+    except (np.linalg.LinAlgError, ValueError):
+        return fallback[0], fallback[1], True
+    if not math.isfinite(a) or not math.isfinite(b):
+        return fallback[0], fallback[1], True
+    return float(a), float(b), False
+
+
+def _read_network_columns(path: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    with path.open("r", encoding="utf-8") as handle:
+        header = handle.readline().rstrip("\n").split("\t")
+        columns = tuple(header.index(name) for name in ("source_protein_index", "target_protein_index", "bitscore"))
+        parts: list[np.ndarray] = []
+        while True:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                chunk = np.loadtxt(
+                    handle, delimiter="\t", usecols=columns, dtype=np.float64, ndmin=2, max_rows=FAST_READ_CHUNK_ROWS
+                )
+            if chunk.shape[0] == 0:
+                break
+            parts.append(chunk)
+    if not parts:
+        empty = np.zeros(0, dtype=np.float64)
+        return empty.astype(np.int64), empty.astype(np.int64), empty
+    data = np.concatenate(parts) if len(parts) > 1 else parts[0]
+    return data[:, 0].astype(np.int64), data[:, 1].astype(np.int64), np.ascontiguousarray(data[:, 2])
+
+
+def _fast_fit_and_rewrite(
+    network_path: Path,
+    genome_by_protein_index: dict[int, int],
+    length_by_protein_index: dict[int, int],
+    params_path: Path,
+    min_hits: int,
+    percentile: float,
+    fallback: tuple[float, float],
+) -> dict[str, int]:
+    source, target, bitscore = _read_network_columns(network_path)
+    size = max(max(genome_by_protein_index, default=0), max(length_by_protein_index, default=0)) + 1
+    size = max(size, int(source.max()) + 1 if source.size else 1, int(target.max()) + 1 if target.size else 1)
+    genome_of = np.full(size, -1, dtype=np.int64)
+    for index, genome in genome_by_protein_index.items():
+        genome_of[index] = genome
+    length_of = np.zeros(size, dtype=np.float64)
+    for index, length in length_by_protein_index.items():
+        length_of[index] = float(length)
+    source_genome = genome_of[source]
+    target_genome = genome_of[target]
+    query_length = length_of[source]
+    subject_length = length_of[target]
+    lf = query_length * subject_length
+    genome_known = (source_genome >= 0) & (target_genome >= 0)
+
+    fit_rows = np.flatnonzero(genome_known & (bitscore > 0) & (query_length > 0) & (subject_length > 0))
+    group_key = (source_genome[fit_rows] << 32) | target_genome[fit_rows]
+    order = np.argsort(group_key, kind="stable")
+    sorted_rows = fit_rows[order]
+    sorted_keys = group_key[order]
+    starts = np.flatnonzero(np.concatenate(([True], sorted_keys[1:] != sorted_keys[:-1]))) if sorted_keys.size else np.zeros(0, dtype=np.int64)
+    ends = np.concatenate((starts[1:], [sorted_keys.size])) if starts.size else starts
+    # Python dicts keep first-appearance order of genome pairs in the file.
+    first_row = np.array([sorted_rows[start] for start in starts], dtype=np.int64) if starts.size else starts
+    group_order = np.argsort(first_row, kind="stable")
+
+    ab_by_pair: dict[tuple[int, int], tuple[float, float]] = {}
+    fitted_pairs = 0
+    fallback_pairs = 0
+    for group in group_order.tolist():
+        rows = np.sort(sorted_rows[starts[group] : ends[group]])
+        key = int(sorted_keys[starts[group]])
+        a, b, used_fallback = fit_pair_arrays(lf[rows], bitscore[rows], min_hits, percentile, fallback)
+        ab_by_pair[(key >> 32, key & 0xFFFFFFFF)] = (a, b)
+        if used_fallback:
+            fallback_pairs += 1
+        else:
+            fitted_pairs += 1
+    stats = {"total_pairs": len(ab_by_pair), "fitted_pairs": fitted_pairs, "fallback_pairs": fallback_pairs}
+
+    new_weight = bitscore.copy()
+    normalized_rows = np.zeros(source.shape[0], dtype=bool)
+    if ab_by_pair:
+        pair_keys = np.array([(g1 << 32) | g2 for g1, g2 in ab_by_pair], dtype=np.int64)
+        a_values = np.array([ab[0] for ab in ab_by_pair.values()], dtype=np.float64)
+        b_values = np.array([ab[1] for ab in ab_by_pair.values()], dtype=np.float64)
+        row_keys = (source_genome << 32) | target_genome
+        key_order = np.argsort(pair_keys)
+        sorted_pair_keys = pair_keys[key_order]
+        position = np.searchsorted(sorted_pair_keys, row_keys)
+        position[position >= sorted_pair_keys.shape[0]] = sorted_pair_keys.shape[0] - 1
+        has_ab = genome_known & (sorted_pair_keys[position] == row_keys)
+        candidate = has_ab & (query_length > 0) & (subject_length > 0) & (bitscore > 0)
+        idx = np.flatnonzero(candidate)
+        slot = key_order[position[idx]]
+        a_row = a_values[slot]
+        b_row = b_values[slot]
+        with np.errstate(all="ignore"):
+            denom = np.power(10.0, b_row) * np.power(lf[idx], a_row)
+            normalized = bitscore[idx] / denom
+        valid = np.isfinite(bitscore[idx]) & np.isfinite(denom) & (denom > 0) & np.isfinite(normalized)
+        new_weight[idx[valid]] = normalized[valid]
+        normalized_rows[idx[valid]] = True
+    fallback_edges = int(source.shape[0] - np.count_nonzero(candidate)) if ab_by_pair else int(source.shape[0])
+
+    tmp_path = network_path.with_suffix(".tmp.tsv")
+    with network_path.open("r", encoding="utf-8") as src, tmp_path.open("w", encoding="utf-8", newline="") as dst:
+        header_line = src.readline()
+        dst.write(header_line)
+        header = header_line.rstrip("\n").split("\t")
+        weight_column = header.index("weight")
+        row = 0
+        total = new_weight.shape[0]
+        while row < total:
+            lines = src.readlines(1 << 26)
+            if not lines:
+                break
+            weights = new_weight[row : row + len(lines)].tolist()
+            out = []
+            for line, value in zip(lines, weights):
+                fields = line.rstrip("\n").split("\t")
+                fields[weight_column] = f"{value:.6g}"
+                out.append("\t".join(fields))
+            dst.write("\n".join(out) + "\n")
+            row += len(lines)
+        if row != total:
+            raise ValueError("network row count changed while rewriting")
+    atomic_replace(tmp_path, network_path)
+
+    write_json(
+        params_path,
+        {
+            "min_hits": min_hits,
+            "percentile": percentile,
+            "fallback_a": fallback[0],
+            "fallback_b": fallback[1],
+            "ab_by_pair": {f"{src_g}_{tgt_g}": [a, b] for (src_g, tgt_g), (a, b) in ab_by_pair.items()},
+        },
+    )
+    stats["fallback_edges"] = fallback_edges
+    return stats
+
+
+def fit_and_rewrite_initial_network(
+    network_path: Path,
+    genome_by_protein_index: dict[int, int],
+    length_by_protein_index: dict[int, int],
+    params_path: Path,
+    min_hits: int = DEFAULT_MIN_HITS,
+    percentile: float = DEFAULT_PERCENTILE,
+    fallback: tuple[float, float] = DEFAULT_FALLBACK,
+) -> dict[str, int]:
+    """Fit (a, b) per directed genome pair and rewrite the weight column (numpy fast path)."""
+    try:
+        return _fast_fit_and_rewrite(
+            network_path,
+            genome_by_protein_index,
+            length_by_protein_index,
+            params_path,
+            min_hits,
+            percentile,
+            fallback,
+        )
+    except Exception:
+        return _fit_and_rewrite_initial_network_legacy(
+            network_path,
+            genome_by_protein_index,
+            length_by_protein_index,
+            params_path,
+            min_hits,
+            percentile,
+            fallback,
+        )
