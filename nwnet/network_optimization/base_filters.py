@@ -115,7 +115,7 @@ def write_base_filter_from_file(
     if method == "RBH":
         _ensure_global_rbh_allowed(proteins)
         return _write_rbh_filter_vectorized(input_path, output_path, proteins)
-    if method in ("cutoff", "GBR"):
+    if method in ("cutoff", "GBR", "GBR_MAD"):
         return _write_filter_vectorized(input_path, output_path, proteins, method, min_weight)
     edges = _apply_base_filter(lambda: iter_initial_network(input_path), proteins, method, min_weight)
     return write_weighted_edge_stream(output_path, edges)
@@ -304,6 +304,8 @@ def _write_filter_vectorized(
     if method == "cutoff":
         keep = weight >= min_weight
         low, high, kept_weight = dedupe_undirected_arrays(source[keep], target[keep], weight[keep])
+    elif method == "GBR_MAD":
+        low, high, kept_weight = gbr_filter_arrays(source, target, weight, _genome_array(proteins), mad=True)
     else:
         low, high, kept_weight = gbr_filter_arrays(source, target, weight, _genome_array(proteins))
     del source, target, weight
@@ -343,8 +345,29 @@ def _reciprocal_best_mask(
     return reciprocal_pairs[spot] == edge_pairs
 
 
+def _group_median(sorted_values: np.ndarray, starts: np.ndarray, sizes: np.ndarray) -> np.ndarray:
+    low = sorted_values[starts + (sizes - 1) // 2]
+    high = sorted_values[starts + sizes // 2]
+    return np.where(sizes % 2 == 1, low, (low + high) / 2.0)
+
+
+def _mad_thresholds(sources: np.ndarray, weights: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Per-query robust MAD threshold, same rules as _robust_mad_threshold."""
+    order = np.lexsort((weights, sources))
+    s, w = sources[order], weights[order]
+    starts = np.flatnonzero(np.concatenate(([True], s[1:] != s[:-1])))
+    sizes = np.diff(np.concatenate((starts, [s.shape[0]])))
+    median = _group_median(w, starts, sizes)
+    dev = np.abs(w - np.repeat(median, sizes))
+    dev_sorted = dev[np.lexsort((dev, s))]
+    mad = _group_median(dev_sorted, starts, sizes)
+    threshold = np.where(mad == 0.0, w[starts], median - 1.4826 * mad)
+    threshold = np.where(sizes == 1, w[starts], threshold)
+    return s[starts], threshold
+
+
 def gbr_filter_arrays(
-    source: np.ndarray, target: np.ndarray, weight: np.ndarray, genome_of: np.ndarray
+    source: np.ndarray, target: np.ndarray, weight: np.ndarray, genome_of: np.ndarray, mad: bool = False
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Vectorized equivalent of _filter_gbr; returns undirected (source, target, weight) arrays."""
     cross = (source != target) & (genome_of[source] != genome_of[target])
@@ -354,11 +377,18 @@ def gbr_filter_arrays(
     reciprocal = _reciprocal_best_mask(s, t, w, genome_of)
     max_sources, max_out = _group_reduce(s, w, np.maximum)
     threshold = max_out[np.searchsorted(max_sources, s)] + GBR_NO_RBH_EPSILON
+    has = np.zeros(s.shape[0], dtype=bool)
     if reciprocal.any():
         min_sources, min_rbh = _group_reduce(s[reciprocal], w[reciprocal], np.minimum)
         position = np.minimum(np.searchsorted(min_sources, s), min_sources.shape[0] - 1)
         has = min_sources[position] == s
         threshold = np.where(has, min_rbh[position], threshold)
+    if mad:
+        rest = ~has
+        threshold = np.where(has, threshold, 0.0)
+        if rest.any():
+            mad_sources, mad_threshold = _mad_thresholds(s[rest], w[rest])
+            threshold[rest] = mad_threshold[np.searchsorted(mad_sources, s[rest])]
     keep = w >= threshold
     return dedupe_undirected_arrays(s[keep], t[keep], w[keep])
 

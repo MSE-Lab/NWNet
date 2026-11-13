@@ -22,7 +22,7 @@ def _write_edges(path: Path, edges) -> None:
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-@pytest.mark.parametrize("method", ["cutoff", "GBR"])
+@pytest.mark.parametrize("method", ["cutoff", "GBR", "GBR_MAD"])
 def test_vectorized_matches_reference(tmp_path: Path, method: str) -> None:
     for seed in range(6):
         rng = random.Random(seed)
@@ -43,7 +43,7 @@ def test_vectorized_matches_reference(tmp_path: Path, method: str) -> None:
         ]
 
 
-@pytest.mark.parametrize("method", ["cutoff", "GBR"])
+@pytest.mark.parametrize("method", ["cutoff", "GBR", "GBR_MAD"])
 def test_vectorized_empty(tmp_path: Path, method: str) -> None:
     src = tmp_path / "in.tsv"
     _write_edges(src, [])
