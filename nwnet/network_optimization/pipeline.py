@@ -17,6 +17,7 @@ from nwnet.core.signatures import node_signature
 
 from .base_filters import (
     deduplicate_detailed_undirected_edges,
+    dedupe_undirected_arrays,
     deduplicate_undirected_edges,
     requires_job_based_rbh,
     write_base_filter_from_file,
@@ -431,7 +432,7 @@ def run_cc_pair_jobs(
         weight = _normalize_bitscore_array(
             bitscore, query_length, subject_length, query_genome, subject_genome, ab_by_pair, fallback_ab
         )
-    low, high, best = _dedupe_undirected_arrays(source.astype(np.int64), target.astype(np.int64), weight)
+    low, high, best = dedupe_undirected_arrays(source.astype(np.int64), target.astype(np.int64), weight)
     return [WeightedEdge(a, b, w) for a, b, w in zip(low.tolist(), high.tolist(), best.tolist())]
 
 
@@ -496,26 +497,6 @@ def _normalize_bitscore_array(
         | ~np.isfinite(normalized)
     )
     return np.where(invalid, bitscore, normalized)
-
-
-def _dedupe_undirected_arrays(
-    source: np.ndarray, target: np.ndarray, weight: np.ndarray
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Drop self loops and keep the largest weight per undirected pair, ordered by first appearance."""
-    keep = np.flatnonzero(source != target)
-    if keep.shape[0] == 0:
-        return source[:0], target[:0], weight[:0]
-    low = np.minimum(source[keep], target[keep])
-    high = np.maximum(source[keep], target[keep])
-    pair_key = (low << 32) | high
-    order = np.argsort(pair_key, kind="stable")
-    sorted_pairs = pair_key[order]
-    starts = np.flatnonzero(np.concatenate(([True], sorted_pairs[1:] != sorted_pairs[:-1])))
-    best = np.maximum.reduceat(weight[keep][order], starts)
-    first = order[starts]
-    emit = np.argsort(first, kind="stable")
-    first = first[emit]
-    return low[first], high[first], best[emit]
 
 
 def prepare_cc_fastas(

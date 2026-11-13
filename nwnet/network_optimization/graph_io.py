@@ -154,24 +154,6 @@ def iter_initial_network(path: Path) -> Iterator[EdgeRecord]:
             )
 
 
-def iter_weighted_network(path: Path) -> Iterator[WeightedEdge]:
-    with path.open("r", encoding="utf-8") as handle:
-        header = handle.readline().rstrip("\n").split("\t")
-        weight_field = "final_weight" if "final_weight" in header else "weight"
-        required = ["source_protein_index", "target_protein_index", weight_field]
-        missing = [field for field in required if field not in header]
-        if missing:
-            raise ValueError(f"Missing fields in {path}: {', '.join(missing)}")
-        src_i = header.index("source_protein_index")
-        dst_i = header.index("target_protein_index")
-        w_i = header.index(weight_field)
-        for raw_line in handle:
-            fields = raw_line.rstrip("\n").split("\t")
-            if len(fields) < 3:
-                continue
-            yield WeightedEdge(int(fields[src_i]), int(fields[dst_i]), float(fields[w_i]))
-
-
 def write_weighted_edge_stream(path: Path, edges: Iterable[WeightedEdge]) -> int:
     path.parent.mkdir(parents=True, exist_ok=True)
     count = 0
@@ -210,15 +192,6 @@ def write_edge_details(path: Path, edges: list[EdgeRecord]) -> None:
             for edge in edges
         ),
     )
-
-
-def _optional_float(fields: list[str], index: dict[str, int], field: str, default: float = 0.0) -> float:
-    if field not in index:
-        return default
-    value = fields[index[field]]
-    if value == "":
-        return default
-    return float(value)
 
 
 def _field_float(fields: list[str], position: int | None, default: float) -> float:

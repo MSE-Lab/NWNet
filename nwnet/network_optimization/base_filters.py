@@ -4,7 +4,6 @@ from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import warnings
 
 import numpy as np
 
@@ -16,6 +15,7 @@ from .graph_io import (
     ProteinInfo,
     WeightedEdge,
     iter_initial_network,
+    read_edge_columns,
     normalize_edge,
     pack_directed_pair,
     write_weighted_edge_stream,
@@ -209,41 +209,10 @@ def _filter_rbh(edge_source: EdgeSource, proteins: dict[int, ProteinInfo]) -> It
     return retained_best.values()
 
 
-RBH_READ_CHUNK_ROWS = 4_000_000
-
-
 def _read_edge_arrays(path: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Read source, target and weight columns of an initial network into numpy arrays."""
-    with path.open("r", encoding="utf-8") as handle:
-        header = handle.readline().rstrip("\n").split("\t")
-        required = ["source_protein_index", "target_protein_index", "weight"]
-        missing = [field for field in required if field not in header]
-        if missing:
-            raise ValueError(f"Missing fields in {path}: {', '.join(missing)}")
-        columns = tuple(header.index(field) for field in required)
-        sources: list[np.ndarray] = []
-        targets: list[np.ndarray] = []
-        weights: list[np.ndarray] = []
-        while True:
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")
-                chunk = np.loadtxt(
-                    handle,
-                    delimiter="\t",
-                    usecols=columns,
-                    dtype=np.float64,
-                    ndmin=2,
-                    max_rows=RBH_READ_CHUNK_ROWS,
-                )
-            if chunk.shape[0] == 0:
-                break
-            sources.append(chunk[:, 0].astype(np.int64))
-            targets.append(chunk[:, 1].astype(np.int64))
-            weights.append(np.ascontiguousarray(chunk[:, 2]))
-    if not sources:
-        empty = np.zeros(0, dtype=np.int64)
-        return empty, empty.copy(), np.zeros(0, dtype=np.float64)
-    return np.concatenate(sources), np.concatenate(targets), np.concatenate(weights)
+    source, target, weight = read_edge_columns(path, ["source_protein_index", "target_protein_index", "weight"])
+    return source.astype(np.int64), target.astype(np.int64), weight
 
 
 def rbh_filter_arrays(
