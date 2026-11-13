@@ -24,6 +24,7 @@ from .graph_io import (
     EdgeRecord,
     ProteinInfo,
     WeightedEdge,
+    count_data_lines,
     iter_initial_network,
     read_proteins,
     read_weighted_network,
@@ -237,10 +238,7 @@ def run_pipeline(parameters: NetworkOptimizationParameters) -> dict[str, object]
 
 
 def initial_network_counts(path: Path) -> int:
-    edge_count = 0
-    for edge in iter_initial_network(path):
-        edge_count += 1
-    return edge_count
+    return count_data_lines(path)
 
 
 def initial_network_counts_from_alignment_jobs(comparison_jobs_tsv: Path, alignments_dir: Path) -> int:

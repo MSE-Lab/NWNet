@@ -3,6 +3,9 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
+import warnings
+
+import numpy as np
 
 from nwnet.core.io_utils import write_tsv
 
@@ -66,8 +69,59 @@ def read_proteins(path: Path) -> dict[int, ProteinInfo]:
     return proteins
 
 
+READ_CHUNK_ROWS = 4_000_000
+
+
+def read_edge_columns(
+    path: Path, fields: tuple[str, ...] | list[str]
+) -> tuple[np.ndarray, ...]:
+    """Parse numeric columns of a TSV with numpy's C parser; returns one float64 array per field."""
+    with path.open("r", encoding="utf-8") as handle:
+        header = handle.readline().rstrip("\n").split("\t")
+        missing = [field for field in fields if field not in header]
+        if missing:
+            raise ValueError(f"Missing fields in {path}: {', '.join(missing)}")
+        columns = tuple(header.index(field) for field in fields)
+        parts: list[np.ndarray] = []
+        while True:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                chunk = np.loadtxt(
+                    handle, delimiter="\t", usecols=columns, dtype=np.float64, ndmin=2, max_rows=READ_CHUNK_ROWS
+                )
+            if chunk.shape[0] == 0:
+                break
+            parts.append(chunk)
+    if not parts:
+        return tuple(np.zeros(0, dtype=np.float64) for _ in fields)
+    data = np.concatenate(parts) if len(parts) > 1 else parts[0]
+    return tuple(np.ascontiguousarray(data[:, i]) for i in range(len(fields)))
+
+
 def read_weighted_network(path: Path) -> list[WeightedEdge]:
-    return list(iter_weighted_network(path))
+    with path.open("r", encoding="utf-8") as handle:
+        header = handle.readline().rstrip("\n").split("\t")
+    weight_field = "final_weight" if "final_weight" in header else "weight"
+    source, target, weight = read_edge_columns(path, ["source_protein_index", "target_protein_index", weight_field])
+    return [
+        WeightedEdge(a, b, w)
+        for a, b, w in zip(source.astype(np.int64).tolist(), target.astype(np.int64).tolist(), weight.tolist())
+    ]
+
+
+def count_data_lines(path: Path) -> int:
+    """Count data rows (lines after the header) without parsing them."""
+    newlines = 0
+    last = b"\n"
+    with path.open("rb") as handle:
+        while True:
+            block = handle.read(1 << 24)
+            if not block:
+                break
+            newlines += block.count(b"\n")
+            last = block[-1:]
+    total = newlines + (0 if last == b"\n" else 1)
+    return max(0, total - 1)
 
 
 def iter_initial_network(path: Path) -> Iterator[EdgeRecord]:
