@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import csv
 from collections import OrderedDict
-from concurrent.futures import ThreadPoolExecutor, as_completed
+import multiprocessing
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
@@ -152,19 +153,16 @@ def run_adaptive_pipeline(parameters: MclParameters) -> dict[str, object]:
         large_jobs.sort(key=lambda job: (-job[3], job[0]))
         max_workers = min(max(1, parameters.threads), len(large_jobs))
         log(f"Running Louvain decisions: pending={len(large_jobs)}, parallel_jobs={max_workers}")
-        with ThreadPoolExecutor(max_workers=max_workers) as executor:
-            futures = [
-                executor.submit(
-                    decide_large_cc_action_from_file,
-                    parameters,
-                    cc_id,
-                    component,
-                    edge_path,
-                    protein_to_genome,
-                    genome_count,
-                )
-                for cc_id, component, edge_path, _edge_count in large_jobs
-            ]
+        global _LARGE_JOB_CONTEXT
+        _LARGE_JOB_CONTEXT = (parameters, large_jobs, protein_to_genome, genome_count)
+        use_processes = "fork" in multiprocessing.get_all_start_methods()
+        try:
+            if use_processes:
+                executor = ProcessPoolExecutor(max_workers=max_workers, mp_context=multiprocessing.get_context("fork"))
+                futures = [executor.submit(_decide_large_cc_by_index, index) for index in range(len(large_jobs))]
+            else:
+                executor = ThreadPoolExecutor(max_workers=max_workers)
+                futures = [executor.submit(_decide_large_cc_by_index, index) for index in range(len(large_jobs))]
             completed = 0
             total = len(futures)
             for future in as_completed(futures):
@@ -175,6 +173,9 @@ def run_adaptive_pipeline(parameters: MclParameters) -> dict[str, object]:
                     runnable.append((decision, edge_path, build_adaptive_job_from_signature(parameters, decision, edge_sig)))
                 completed += 1
                 progress_bar("Adaptive large CC analysis", completed, total)
+            executor.shutdown()
+        finally:
+            _LARGE_JOB_CONTEXT = None
 
     decisions = [decisions_by_cc[cc_id] for cc_id in range(len(components))]
 
@@ -473,6 +474,15 @@ def decide_large_cc_action(
         copy_number_threshold=parameters.copy_number_threshold,
         seed=parameters.seed,
     )
+
+
+_LARGE_JOB_CONTEXT: tuple | None = None
+
+
+def _decide_large_cc_by_index(index: int) -> tuple[CcMclDecision, str]:
+    parameters, large_jobs, protein_to_genome, genome_count = _LARGE_JOB_CONTEXT
+    cc_id, component, edge_path, _edge_count = large_jobs[index]
+    return decide_large_cc_action_from_file(parameters, cc_id, component, edge_path, protein_to_genome, genome_count)
 
 
 def decide_large_cc_action_from_file(
