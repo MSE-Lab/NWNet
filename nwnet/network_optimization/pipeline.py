@@ -5,6 +5,8 @@ from dataclasses import replace
 from pathlib import Path
 from time import perf_counter
 
+import numpy as np
+
 from nwnet.alignment import SearchBackend, get_backend
 from nwnet.alignment.hits import parse_indexed_backend_hits, read_hits, write_hits
 from nwnet.core.io_utils import atomic_replace, ensure_dir, read_json, write_json, write_tsv
@@ -26,6 +28,7 @@ from .graph_io import (
     WeightedEdge,
     count_data_lines,
     iter_initial_network,
+    read_edge_columns,
     read_proteins,
     read_weighted_network,
     write_edge_details,
@@ -406,7 +409,7 @@ def run_cc_pair_jobs(
     else:
         log("No pending cross-CC all-to-all jobs; completed jobs are reused")
 
-    edges: list[EdgeRecord] = []
+    arrays: list[tuple[np.ndarray, ...]] = []
     for job in jobs:
         job_dir = parameters.output_dir / "cc_pair_alignments" / job.job_id
         if not is_job_complete(
@@ -416,20 +419,103 @@ def run_cc_pair_jobs(
             parameters=alignment_parameters,
         ):
             continue
-        for hit in read_hits(job_dir / "hits.tsv"):
-            weight = _resolve_weight(hit, parameters.weighting, ab_by_pair, fallback_ab)
-            edges.append(
-                EdgeRecord(
-                    hit.query_protein_index,
-                    hit.subject_protein_index,
-                    weight,
-                    hit.identity,
-                    hit.coverage,
-                    hit.evalue,
-                    hit.bitscore,
-                )
-            )
-    return deduplicate_undirected_edges(edges)
+        loaded = _read_hit_arrays(job_dir / "hits.tsv")
+        if loaded is not None:
+            arrays.append(loaded)
+    if not arrays:
+        return []
+    columns = [np.concatenate([item[i] for item in arrays]) for i in range(len(arrays[0]))]
+    del arrays
+    source, target, query_genome, subject_genome, bitscore, weight, query_length, subject_length = columns
+    if parameters.weighting == "normbitscore":
+        weight = _normalize_bitscore_array(
+            bitscore, query_length, subject_length, query_genome, subject_genome, ab_by_pair, fallback_ab
+        )
+    low, high, best = _dedupe_undirected_arrays(source.astype(np.int64), target.astype(np.int64), weight)
+    return [WeightedEdge(a, b, w) for a, b, w in zip(low.tolist(), high.tolist(), best.tolist())]
+
+
+_HIT_FIELDS = (
+    "query_protein_index",
+    "subject_protein_index",
+    "query_genome_index",
+    "subject_genome_index",
+    "bitscore",
+    "weight",
+)
+
+
+def _read_hit_arrays(path: Path) -> tuple[np.ndarray, ...] | None:
+    """Read hits as float64 column arrays; lengths are 0 when the file has no length columns."""
+    if not path.exists() or path.stat().st_size == 0:
+        return None
+    with path.open("r", encoding="utf-8") as handle:
+        header = handle.readline().rstrip("\n").split("\t")
+    has_lengths = "query_length" in header and "subject_length" in header
+    fields = _HIT_FIELDS + (("query_length", "subject_length") if has_lengths else ())
+    columns = read_edge_columns(path, fields)
+    if columns[0].shape[0] == 0:
+        return None
+    if not has_lengths:
+        zeros = np.zeros(columns[0].shape[0], dtype=np.float64)
+        columns = columns + (zeros, zeros.copy())
+    return columns
+
+
+def _normalize_bitscore_array(
+    bitscore: np.ndarray,
+    query_length: np.ndarray,
+    subject_length: np.ndarray,
+    query_genome: np.ndarray,
+    subject_genome: np.ndarray,
+    ab_by_pair: dict[tuple[int, int], tuple[float, float]] | None,
+    fallback_ab: tuple[float, float],
+) -> np.ndarray:
+    """Vectorized normalize_bitscore with the per-genome-pair (a, b) lookup of _resolve_weight."""
+    a = np.full(bitscore.shape[0], fallback_ab[0], dtype=np.float64)
+    b = np.full(bitscore.shape[0], fallback_ab[1], dtype=np.float64)
+    if ab_by_pair:
+        pair_key = (query_genome.astype(np.int64) << 32) | subject_genome.astype(np.int64)
+        unique_keys, inverse = np.unique(pair_key, return_inverse=True)
+        ua = np.empty(unique_keys.shape[0], dtype=np.float64)
+        ub = np.empty(unique_keys.shape[0], dtype=np.float64)
+        for position, key in enumerate(unique_keys.tolist()):
+            ua[position], ub[position] = ab_by_pair.get((key >> 32, key & 0xFFFFFFFF), fallback_ab)
+        a = ua[inverse]
+        b = ub[inverse]
+    with np.errstate(all="ignore"):
+        lf = query_length * subject_length
+        denom = np.power(10.0, b) * np.power(lf, a)
+        normalized = bitscore / denom
+    invalid = (
+        ~(bitscore > 0)
+        | ~np.isfinite(bitscore)
+        | ~(lf > 0)
+        | ~np.isfinite(denom)
+        | ~(denom > 0)
+        | ~np.isfinite(normalized)
+    )
+    return np.where(invalid, bitscore, normalized)
+
+
+def _dedupe_undirected_arrays(
+    source: np.ndarray, target: np.ndarray, weight: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Drop self loops and keep the largest weight per undirected pair, ordered by first appearance."""
+    keep = np.flatnonzero(source != target)
+    if keep.shape[0] == 0:
+        return source[:0], target[:0], weight[:0]
+    low = np.minimum(source[keep], target[keep])
+    high = np.maximum(source[keep], target[keep])
+    pair_key = (low << 32) | high
+    order = np.argsort(pair_key, kind="stable")
+    sorted_pairs = pair_key[order]
+    starts = np.flatnonzero(np.concatenate(([True], sorted_pairs[1:] != sorted_pairs[:-1])))
+    best = np.maximum.reduceat(weight[keep][order], starts)
+    first = order[starts]
+    emit = np.argsort(first, kind="stable")
+    first = first[emit]
+    return low[first], high[first], best[emit]
 
 
 def prepare_cc_fastas(
