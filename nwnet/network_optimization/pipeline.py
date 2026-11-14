@@ -199,8 +199,12 @@ def run_pipeline(parameters: NetworkOptimizationParameters) -> dict[str, object]
     combined_edges = deduplicate_undirected_edges(list(chain_edges(base_edges, representative_edges, cc_pair_edges)))
     del base_edges, representative_edges, cc_pair_edges
     release_memory()
-    log("Applying Jaccard weight update by connected component")
-    optimized_edges = jaccard_update_by_connected_component(combined_edges, num_workers=parameters.threads)
+    if parameters.jaccard_update:
+        log("Applying Jaccard weight update by connected component")
+        optimized_edges = jaccard_update_by_connected_component(combined_edges, num_workers=parameters.threads)
+    else:
+        log("Jaccard weight update disabled; using merged edge weights as-is")
+        optimized_edges = combined_edges
     del combined_edges
     optimized_edge_count = len(optimized_edges)
     optimized_weight_min = min((edge.weight for edge in optimized_edges), default=0.0)
@@ -700,6 +704,7 @@ def write_metrics(
         {
             "network_method": parameters.network_method,
             "cross_cc_weight_discount": parameters.cross_cc_weight_discount,
+            "jaccard_update": parameters.jaccard_update,
             "input_edge_count": input_edge_count,
             "base_edge_count": base_edge_count,
             "base_cc_count": base_cc_count,

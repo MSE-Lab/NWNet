@@ -47,6 +47,7 @@ class NetworkOptimizationParameters:
     skip_largest_meta_components: int = 3
     max_meta_component_protein_count: int = 5000
     cross_cc_weight_discount: float = 0.01
+    jaccard_update: bool = False
     min_identity: float = 20.0
     min_coverage: float = 0.5
     max_evalue: float = 1e-5
@@ -188,6 +189,7 @@ class PipelineParameters:
     skip_largest_meta_components: int = 3
     max_meta_component_protein_count: int = 5000
     cross_cc_weight_discount: float = 0.01
+    jaccard_update: bool = False
     mcl_mode: str = "adaptive"
     mcl_executable: str = "mcl"
     inflation: float = 1.2
@@ -283,6 +285,7 @@ def add_pipeline_arguments(subparsers: argparse._SubParsersAction[argparse.Argum
     run.add_argument("--max-representatives", default=5, type=int, help="Maximum representatives selected from one CC. Default: 5.")
     run.add_argument("--skip-largest-meta-components", default=3, type=int, help="Skip this many largest meta-components before cross-CC all-to-all. Default: 3.")
     run.add_argument("--max-meta-component-protein-count", default=5000, type=int, help="Skip cross-CC all-to-all for meta-components larger than this. Default: 5000.")
+    run.add_argument("--jaccard-update", action="store_true", help="Enable the Jaccard weight update by connected component during network optimization. Disabled by default.")
     run.add_argument("--cross-cc-weight-discount", default=0.01, type=float, help="Multiplicative discount applied to cross-CC bridging edges (representative and CC-pair alignment edges) before merging with the base network, to reflect their lower confidence relative to direct/paralog-free hits. 1.0 disables the discount. Default: 0.01.")
     run.add_argument("--mcl-mode", default="adaptive", choices=["global", "adaptive"], help="MCL mode. Default: adaptive.")
     run.add_argument("--mcl-executable", default="mcl", help="Path or name of the MCL executable. Default: mcl.")
@@ -860,6 +863,7 @@ def pipeline_parameters_from_args(args: argparse.Namespace) -> PipelineParameter
         skip_largest_meta_components=args.skip_largest_meta_components,
         max_meta_component_protein_count=args.max_meta_component_protein_count,
         cross_cc_weight_discount=args.cross_cc_weight_discount,
+        jaccard_update=args.jaccard_update,
         mcl_mode=args.mcl_mode,
         mcl_executable=args.mcl_executable,
         inflation=args.inflation,
@@ -990,6 +994,7 @@ def network_optimization_parameters(parameters: PipelineParameters) -> NetworkOp
         skip_largest_meta_components=parameters.skip_largest_meta_components,
         max_meta_component_protein_count=parameters.max_meta_component_protein_count,
         cross_cc_weight_discount=parameters.cross_cc_weight_discount,
+        jaccard_update=parameters.jaccard_update,
         min_identity=parameters.min_identity,
         min_coverage=parameters.min_coverage,
         max_evalue=parameters.max_evalue,

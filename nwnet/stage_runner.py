@@ -56,6 +56,7 @@ def network_optimization_parameters_from_json(data: dict[str, object]) -> Networ
         skip_largest_meta_components=int(data.get("skip_largest_meta_components", 3)),
         max_meta_component_protein_count=int(data.get("max_meta_component_protein_count", 5000)),
         cross_cc_weight_discount=float(data.get("cross_cc_weight_discount", 0.01)),
+        jaccard_update=bool(data.get("jaccard_update", False)),
         min_identity=float(data.get("min_identity", 20.0)),
         min_coverage=float(data.get("min_coverage", 0.5)),
         max_evalue=float(data.get("max_evalue", 1e-5)),
