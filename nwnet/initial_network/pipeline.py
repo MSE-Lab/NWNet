@@ -36,7 +36,7 @@ def run_pipeline(parameters: InitialNetworkParameters) -> dict[str, object]:
     log(f"Reading FASTA files from: {parameters.input_dir}")
     fasta_files = discover_fasta_files(parameters.input_dir)
     log(f"Discovered FASTA files: {len(fasta_files)}")
-    genomes, proteins = build_records(fasta_files)
+    genomes, proteins = build_records(fasta_files, keep_original_ids=parameters.keep_original_ids)
     log(f"Parsed genomes: {len(genomes)}")
     log(f"Parsed proteins: {len(proteins)}")
     genomes = write_mappings(parameters.output_dir, genomes, proteins)

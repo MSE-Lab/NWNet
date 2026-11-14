@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Iterable
 
+from nwnet.core.progress import log
 from nwnet.core.models import GenomeRecord, ProteinRecord
 
 FASTA_EXTENSIONS = {".faa", ".fa", ".fasta"}
@@ -71,15 +72,33 @@ def infer_genome_and_protein_ids(fasta_path: Path, raw_ids: list[str]) -> tuple[
     return genome_id, [_normalize_accession_id(genome_id, raw_id) for raw_id in raw_ids]
 
 
-def build_records(fasta_files: Iterable[Path]) -> tuple[list[GenomeRecord], list[ProteinRecord]]:
+def build_records(
+    fasta_files: Iterable[Path],
+    keep_original_ids: bool = False,
+) -> tuple[list[GenomeRecord], list[ProteinRecord]]:
+    fasta_files = list(fasta_files)
     genomes: list[GenomeRecord] = []
     proteins: list[ProteinRecord] = []
     seen_proteins: set[str] = set()
 
-    for genome_index, fasta_path in enumerate(fasta_files):
-        fasta_records = parse_fasta(fasta_path)
-        raw_ids = [protein_id for protein_id, _sequence in fasta_records]
-        genome_id, normalized_ids = infer_genome_and_protein_ids(fasta_path, raw_ids)
+    parsed = [parse_fasta(path) for path in fasta_files]
+    inferred = [
+        infer_genome_and_protein_ids(path, [pid for pid, _seq in records])
+        for path, records in zip(fasta_files, parsed)
+    ]
+    if keep_original_ids:
+        keep_original_ids = _original_ids_are_unique(parsed, inferred)
+        if not keep_original_ids:
+            log("Original sequence IDs are not globally unique; falling back to '<genome>|<id>' IDs")
+
+    for genome_index, (fasta_path, fasta_records, (genome_id, normalized_ids)) in enumerate(
+        zip(fasta_files, parsed, inferred)
+    ):
+        if keep_original_ids:
+            normalized_ids = [
+                (raw_id, local_id) if new_id == f"{genome_id}|{raw_id}" else (new_id, local_id)
+                for (raw_id, _seq), (new_id, local_id) in zip(fasta_records, normalized_ids)
+            ]
         genomes.append(GenomeRecord(genome_index, genome_id, fasta_path))
 
         for (protein_id, sequence), (normalized_protein_id, local_protein_id) in zip(fasta_records, normalized_ids):
@@ -99,6 +118,16 @@ def build_records(fasta_files: Iterable[Path]) -> tuple[list[GenomeRecord], list
             )
 
     return genomes, proteins
+
+
+def _original_ids_are_unique(parsed, inferred) -> bool:
+    seen: set[str] = set()
+    for records in parsed:
+        for raw_id, _sequence in records:
+            if raw_id in seen:
+                return False
+            seen.add(raw_id)
+    return True
 
 
 def _split_optional(protein_id: str) -> tuple[str | None, str]:

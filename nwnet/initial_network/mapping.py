@@ -32,6 +32,11 @@ def write_mappings(output_dir: Path, genomes: list[GenomeRecord], proteins: list
             for protein in proteins
         ),
     )
+    write_tsv(
+        mapping_dir / "genome_map.tsv",
+        ["protein_id", "genome_id"],
+        ([protein.protein_id, protein.genome_id] for protein in proteins),
+    )
     with (mapping_dir / "protein_sequences.faa").open("w", encoding="utf-8", newline="") as handle:
         for protein in proteins:
             handle.write(f">{protein.protein_index}|{protein.protein_id}\n")
