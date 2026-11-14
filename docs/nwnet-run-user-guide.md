@@ -161,6 +161,14 @@ UP000000425_122586.fasta -> UP000000425_122586
 
 This rule is adaptive: the ordinary `genome_id|gene_id` format keeps the full ID, while the UniProt format outputs the accession.
 
+### 4.4 Keeping Original IDs (`--keep-original-ids`)
+
+By default, if the IDs in a FASTA file have no `|` genome prefix, NWNet rewrites each ID as `<file_stem>|<original_id>`.
+
+With `--keep-original-ids` (default off), original IDs are kept unchanged as long as they are globally unique across all input files. If any duplicate ID exists, NWNet logs a message and falls back to the default `<file_stem>|<id>` rewriting for all files. UniProt `sp|`/`tr|` IDs still use the accession.
+
+Because the genome can then no longer be inferred from the ID prefix, Stage 1 also writes `intermediates/initial_network/mappings/genome_map.tsv` (columns `protein_id`, `genome_id`). When running `nwnet pan` on such results, pass it with `--genome-map`. `nwnet phylo` matches full IDs first and is unaffected.
+
 ## 5. Overall Directory Structure
 
 After a successful complete run, the program keeps the intermediate directories by default for easy inspection, reuse, and resumption. All intermediate files are placed under `intermediates/`; the final results are still placed directly under `Orthogroups/`:
@@ -794,6 +802,8 @@ jaccard = number of common neighbors of u and v / number of all neighbors of u a
 
 No additional normalization is currently applied; the refined weight is used directly.
 
+This step is **disabled by default**. Add `--jaccard-update` to enable it. When disabled, the merged edge weights are written to `optimized_network.tsv` as-is.
+
 Jaccard is computed per connected component of the final undirected network. There are no edges between different CCs, so the neighbors of the two endpoint nodes of an edge can only fall within the same CC; block-wise computation does not change the Jaccard value, but avoids constructing the whole-network adjacency structure at once.
 
 Final output:
@@ -1291,6 +1301,9 @@ Notes:
 --force          force re-running completed tasks, and allow an existing final-result directory
 --clean-intermediates
                  after successful completion, delete intermediates/, keeping only Orthogroups/ and nwnet.log
+--keep-original-ids
+                 keep original sequence IDs when globally unique (default off, IDs become <file_stem>|<id>)
+--jaccard-update enable Jaccard weight update in Stage 2 (default off)
 ```
 
 ### 11.2 Alignment Parameters
