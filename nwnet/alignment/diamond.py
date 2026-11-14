@@ -26,7 +26,7 @@ class DiamondBackend(SearchBackend):
 
     def __init__(
         self,
-        diamond_mode: str = "more-sensitive",
+        diamond_mode: str = "fast",
         max_target_seqs: int = DEFAULT_MAX_TARGET_SEQS,
     ) -> None:
         if diamond_mode not in SENSITIVITY_FLAGS:

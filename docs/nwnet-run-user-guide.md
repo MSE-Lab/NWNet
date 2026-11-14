@@ -406,10 +406,10 @@ Alignment tools:
 When DIAMOND is used, its sensitivity is controlled separately:
 
 ```text
---diamond-mode fast             DIAMOND default mode, no sensitivity flag is passed
+--diamond-mode fast             DIAMOND default mode, no sensitivity flag is passed, default
 --diamond-mode mid-sensitive    passes --mid-sensitive
 --diamond-mode sensitive        passes --sensitive
---diamond-mode more-sensitive   passes --more-sensitive, default
+--diamond-mode more-sensitive   passes --more-sensitive
 ```
 
 Higher sensitivity recovers more remote homologs at the cost of runtime. The mode
@@ -1297,7 +1297,7 @@ Notes:
 
 ```text
 --align-method        diamond / blastp, default diamond
---diamond-mode        fast / mid-sensitive / sensitive / more-sensitive, default more-sensitive
+--diamond-mode        fast / mid-sensitive / sensitive / more-sensitive, default fast
                       (only used with --align-method diamond)
 --max-target-seqs     maximum subject hits reported per query, default 500
 --threads             total thread count

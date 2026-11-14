@@ -142,7 +142,7 @@ def rescue_softcore_clusters(
     sequence_fasta: Path | None,
     rescue_dir: Path,
     align_method: str = "diamond",
-    diamond_mode: str = "more-sensitive",
+    diamond_mode: str = "fast",
     max_target_seqs: int = DEFAULT_MAX_TARGET_SEQS,
     threads: int = 1,
     coverage_threshold: float = 0.95,

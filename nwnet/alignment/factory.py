@@ -7,7 +7,7 @@ from nwnet.alignment.diamond import DiamondBackend
 
 def get_backend(
     name: str,
-    diamond_mode: str = "more-sensitive",
+    diamond_mode: str = "fast",
     max_target_seqs: int = DEFAULT_MAX_TARGET_SEQS,
 ) -> SearchBackend:
     normalized = name.lower()

@@ -12,7 +12,7 @@ class InitialNetworkParameters:
     input_dir: Path
     output_dir: Path
     align_method: str = "diamond"
-    diamond_mode: str = "more-sensitive"
+    diamond_mode: str = "fast"
     max_target_seqs: int = DEFAULT_MAX_TARGET_SEQS
     threads: int = 1
     k: int | None = None
@@ -35,7 +35,7 @@ class NetworkOptimizationParameters:
     alignments_dir: Path | None = None
     comparison_jobs_tsv: Path | None = None
     align_method: str = "diamond"
-    diamond_mode: str = "more-sensitive"
+    diamond_mode: str = "fast"
     max_target_seqs: int = DEFAULT_MAX_TARGET_SEQS
     threads: int = 1
     network_method: str = "RBH"
@@ -85,7 +85,7 @@ class OrthogroupParameters:
     output_dir: Path
     sequence_fasta: Path | None = None
     align_method: str = "diamond"
-    diamond_mode: str = "more-sensitive"
+    diamond_mode: str = "fast"
     max_target_seqs: int = DEFAULT_MAX_TARGET_SEQS
     threads: int = 1
     benchmark_export: str = "none"
@@ -167,7 +167,7 @@ class PipelineParameters:
     input_dir: Path
     output_dir: Path
     align_method: str = "diamond"
-    diamond_mode: str = "more-sensitive"
+    diamond_mode: str = "fast"
     max_target_seqs: int = DEFAULT_MAX_TARGET_SEQS
     threads: int = 1
     k: int | None = None
@@ -223,13 +223,13 @@ def add_pipeline_arguments(subparsers: argparse._SubParsersAction[argparse.Argum
     run.add_argument("--align-method", default="diamond", choices=["diamond", "blastp"], help="Alignment method used wherever sequence comparison is needed. Default: diamond.")
     run.add_argument(
         "--diamond-mode",
-        default="more-sensitive",
+        default="fast",
         choices=["fast", "mid-sensitive", "sensitive", "more-sensitive"],
         help=(
             "DIAMOND sensitivity mode (only used when --align-method diamond). "
             "'fast' uses DIAMOND's default (no sensitivity flag); the other modes pass the "
             "matching --mid-sensitive/--sensitive/--more-sensitive flag to DIAMOND. "
-            "Default: more-sensitive."
+            "Default: fast."
         ),
     )
     run.add_argument(
