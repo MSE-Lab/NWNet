@@ -2,7 +2,7 @@
 
 **Small-world network based orthogroup inference.**
 
-NWNet infers orthogroups from protein FASTA files (one file per genome) through a four-stage pipeline. To avoid the quadratic cost of all-against-all sequence comparison, NWNet builds a Newman–Watts–Strogatz small-world graph over the input genomes and aligns proteins only along the edges of this graph; a graph-based network-optimization step then recovers orthologs that the sparse initial alignment would otherwise miss.
+NWNet infers orthogroups from protein FASTA files (one file per genome) through a four-stage pipeline. To avoid the quadratic cost of all-against-all sequence comparison, NWNet builds a Newman–Watts small-world graph over the input genomes and aligns proteins only along the edges of this graph; a graph-based network-optimisation step then recovers orthologs that the sparse initial alignment would otherwise miss.
 
 ## Key features
 
@@ -13,20 +13,20 @@ NWNet infers orthogroups from protein FASTA files (one file per genome) through 
 
 ## Installation
 
-NWNet requires Python ≥ 3.10.
+NWNet requires Python ≥ 3.10. Install from source:
 
 ```bash
-pip install nwnet
+git clone https://github.com/MSE-Lab/NWNet.git
+cd NWNet
+pip install .
 ```
 
 The Python dependencies are installed automatically; the external alignment, clustering and
 phylogenetics tools listed below must be installed separately and be on `PATH`.
 
-To install from source instead (for development):
+For development (editable install with test dependencies):
 
 ```bash
-git clone https://github.com/MSE-Lab/NWNet.git
-cd NWNet
 pip install -e ".[dev]"
 pytest
 ```
@@ -67,8 +67,8 @@ The input is a directory of protein FASTA files, one per genome. The orthogroups
 
 NWNet provides four subcommands:
 
-- **`nwnet run`** — the full orthology pipeline (small-world network → alignment → network optimization → clustering → orthogroup output).
-- **`nwnet compare`** — evaluate the agreement between two orthogroup sets (adjusted Rand index, adjusted/normalized mutual information, Fowlkes–Mallows index, V-measure, and split/merge statistics).
+- **`nwnet run`** — the full orthology pipeline (small-world network → alignment → network optimisation → clustering → orthogroup output).
+- **`nwnet compare`** — evaluate the agreement between two orthogroup sets (adjusted Rand index, adjusted/normalised mutual information, Fowlkes–Mallows index, V-measure, and split/merge statistics).
 - **`nwnet pan`** — pangenome analysis: classify orthogroups into core/softcore/shell/cloud, fit the pangenome accumulation curve (Heaps' law), and produce visualisations.
 - **`nwnet phylo`** — build a supermatrix species tree from single-copy core orthogroups (MAFFT + trimAl + FastTree).
 
