@@ -13,20 +13,20 @@ NWNet infers orthogroups from protein FASTA files (one file per genome) through 
 
 ## Installation
 
-NWNet requires Python ≥ 3.10. Install from source:
+NWNet requires Python ≥ 3.10.
 
 ```bash
-git clone https://github.com/MSE-Lab/NWNet.git
-cd NWNet
-pip install .
+pip install nwnet
 ```
 
 The Python dependencies are installed automatically; the external alignment, clustering and
 phylogenetics tools listed below must be installed separately and be on `PATH`.
 
-For development (editable install with test dependencies):
+To install from source instead (for development):
 
 ```bash
+git clone https://github.com/MSE-Lab/NWNet.git
+cd NWNet
 pip install -e ".[dev]"
 pytest
 ```
